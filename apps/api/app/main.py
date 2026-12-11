@@ -1,0 +1,676 @@
+from __future__ import annotations
+
+import asyncio
+import hmac
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.auth import create_hs256_jwt, verify_hs256_jwt
+from app.clock import VirtualClock
+from app.config import Settings, load_settings
+from app.scheduler import run_scheduler_tick
+from app.schemas import (
+    AdviserApproveWaitlistInput,
+    AdviserClarificationInput,
+    AdviserDeclineShareInput,
+    AdviserPriorityInput,
+    AdviserTaskUpdateInput,
+    ApprovalRequestInput,
+    AvailabilityUpdateInput,
+    BriefUpdateInput,
+    CheckinInput,
+    ClockAdvanceInput,
+    CreateRequestInput,
+    DemoConfigInput,
+    MockLoginRequest,
+    WithdrawInput,
+)
+from app.sn_adapter import SnAdapter
+from app.store import MeanwhileStore
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or load_settings()
+    clock = VirtualClock(timer_profile=cfg.timer_profile)
+    sn = SnAdapter(
+        mode=cfg.sn_mode,
+        instance_url=cfg.sn_instance_url,
+        username=cfg.sn_user,
+        password=cfg.sn_pass,
+    )
+    store = MeanwhileStore(
+        clock=clock,
+        sn_adapter=sn,
+        groq_mode=cfg.groq_mode,
+        groq_api_key=cfg.groq_api_key,
+        groq_model=cfg.groq_model,
+        groq_timeout_seconds=cfg.groq_timeout_seconds,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = asyncio.Event()
+
+        async def _loop() -> None:
+            while not stop_event.is_set():
+                try:
+                    await run_scheduler_tick(store)
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=cfg.sn_poll_seconds)
+                except asyncio.TimeoutError:
+                    pass
+
+        task = asyncio.create_task(_loop())
+        try:
+            yield
+        finally:
+            stop_event.set()
+            task.cancel()
+
+    app = FastAPI(title="Meanwhile API", version="1.0.0", lifespan=lifespan)
+    app.state.store = store
+    app.state.settings = cfg
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Demo-Key"],
+    )
+
+    def get_current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing_token")
+        token = authorization.removeprefix("Bearer ").strip()
+        try:
+            return verify_hs256_jwt(token, cfg.jwt_secret, store.clock.now())
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    def require_adviser_role(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        if claims.get("role") != "adviser":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="adviser_role_required",
+            )
+        return claims
+
+    def require_demo_access(x_demo_key: str | None = Header(default=None)) -> None:
+        if not cfg.demo_mode:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="demo_disabled")
+        if cfg.demo_key:
+            if not x_demo_key or not hmac.compare_digest(x_demo_key, cfg.demo_key):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_demo_key")
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "now_utc": store.clock.now().isoformat(),
+            "now_ist": store.clock.now_ist().isoformat(),
+            "sn_mode": store.sn.mode,
+            "groq_mode": store.groq_mode,
+            "timer_profile": store.clock.timer_profile,
+        }
+
+    @app.post("/api/auth/mock-login")
+    async def mock_login(body: MockLoginRequest) -> dict[str, Any]:
+        if not cfg.mock_auth:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="mock_auth_disabled")
+        user = store.users_by_ref.get(body.student_ref)
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="student_not_found")
+        now = store.clock.now()
+        token = create_hs256_jwt(
+            subject=user.id,
+            student_ref=user.student_ref,
+            display_name=user.display_name,
+            role=user.role,
+            is_minor=user.is_minor,
+            secret=cfg.jwt_secret,
+            issued_at=now,
+            expiry_minutes=cfg.jwt_expiry_minutes,
+        )
+        store.audit.append(
+            occurred_at=now,
+            actor_ref=user.student_ref,
+            action="auth.mock_login",
+            entity_type="user",
+            entity_id=user.id,
+            metadata={"is_minor": user.is_minor},
+        )
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "mock_auth": True,
+            "user": {
+                "id": user.id,
+                "student_ref": user.student_ref,
+                "display_name": user.display_name,
+                "email": user.email,
+                "role": user.role,
+                "is_minor": user.is_minor,
+            },
+        }
+
+    @app.get("/api/me")
+    async def get_me(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        user = store.users.get(claims["sub"])
+        if not user:
+            raise HTTPException(status_code=404, detail="user_not_found")
+        return {
+            "id": user.id,
+            "student_ref": user.student_ref,
+            "display_name": user.display_name,
+            "email": user.email,
+            "role": user.role,
+            "is_minor": user.is_minor,
+            "mock_auth": cfg.mock_auth,
+        }
+
+    @app.post("/api/requests")
+    async def create_request(
+        body: CreateRequestInput, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        return await store.create_request(claims["sub"], body.raw_text)
+
+    @app.put("/api/requests/{request_id}/approval")
+    async def approve_request(
+        request_id: str,
+        body: ApprovalRequestInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return await store.apply_approval(
+                claims["sub"],
+                request_id,
+                [d.model_dump() for d in body.decisions],
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.delete("/api/requests/{request_id}")
+    async def delete_request(
+        request_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        try:
+            ok = store.delete_request(claims["sub"], request_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not ok:
+            raise HTTPException(status_code=404, detail="request_not_found")
+        return {"deleted": True}
+
+    @app.get("/api/waitlist/me")
+    async def waitlist_me(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        uid = claims["sub"]
+        wl = store.waitlist.get(uid)
+        reqs = [
+            {
+                "id": r.id,
+                "status": r.status,
+                "safety_flagged": r.safety_flagged,
+                "shares": [store._serialize_share(store.shares[sid]) for sid in r.share_ids if sid in store.shares],
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in store.requests.values()
+            if r.user_id == uid
+        ]
+        booked_slot = next(
+            (s for s in store.slots.values() if s.booked_by_user_id == uid and s.status == "booked"),
+            None,
+        )
+        return {
+            "entry": (
+                {
+                    "id": wl.id,
+                    "status": wl.status,
+                    "joined_at": wl.joined_at.isoformat(),
+                    "worse_flag": wl.worse_flag,
+                    "adviser_priority": wl.adviser_priority,
+                    "last_checkin_at": wl.last_checkin_at.isoformat() if wl.last_checkin_at else None,
+                    "next_checkin_due_at": wl.next_checkin_due_at.isoformat() if wl.next_checkin_due_at else None,
+                }
+                if wl
+                else None
+            ),
+            "booked_slot": (
+                {
+                    "id": booked_slot.id,
+                    "counsellor_label": booked_slot.counsellor_label,
+                    "starts_at": booked_slot.starts_at.isoformat(),
+                    "ends_at": booked_slot.ends_at.isoformat(),
+                }
+                if booked_slot
+                else None
+            ),
+            "requests": reqs,
+        }
+
+    @app.get("/api/availability")
+    async def get_availability(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        return {"timezone": "Asia/Kolkata", "blocks": store.get_availability(claims["sub"])}
+
+    @app.put("/api/availability")
+    async def put_availability(
+        body: AvailabilityUpdateInput, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        blocks = store.update_availability(claims["sub"], [b.model_dump() for b in body.blocks])
+        return {"timezone": "Asia/Kolkata", "blocks": blocks}
+
+    @app.post("/api/checkins")
+    async def create_checkin(
+        body: CheckinInput, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        return await store.submit_checkin(claims["sub"], body.mood, body.note_text)
+
+    @app.get("/api/offers/active")
+    async def get_active_offer(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        uid = claims["sub"]
+        now = store.clock.now()
+        offer = next(
+            (o for o in store.offers.values() if o.user_id == uid and o.status == "pending" and o.expires_at > now),
+            None,
+        )
+        if not offer:
+            return {"offer": None}
+        slot = store.slots[offer.slot_id]
+        return {
+            "offer": {
+                "id": offer.id,
+                "slot_id": offer.slot_id,
+                "counsellor_label": slot.counsellor_label,
+                "starts_at": slot.starts_at.isoformat(),
+                "ends_at": slot.ends_at.isoformat(),
+                "cascade_depth": offer.cascade_depth,
+                "offered_at": offer.offered_at.isoformat(),
+                "expires_at": offer.expires_at.isoformat(),
+                "seconds_remaining": max(0, int((offer.expires_at - now).total_seconds())),
+            }
+        }
+
+    @app.post("/api/offers/{offer_id}/accept")
+    async def accept_offer(
+        offer_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        try:
+            res = store.accept_offer(claims["sub"], offer_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if not res.get("ok"):
+            raise HTTPException(status_code=409, detail=res.get("error", "offer_expired"))
+        return res
+
+    @app.post("/api/offers/{offer_id}/decline")
+    async def decline_offer(
+        offer_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        try:
+            res = store.decline_or_expire_offer(offer_id, "declined", actor_user_id=claims["sub"])
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if not res.get("ok"):
+            raise HTTPException(status_code=409, detail=res.get("error", "offer_not_pending"))
+        return res
+
+    @app.get("/api/notifications")
+    async def list_notifications(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        uid = claims["sub"]
+        items = [
+            {
+                "id": n.id,
+                "kind": n.kind,
+                "title": n.title,
+                "body": n.body,
+                "read_at": n.read_at.isoformat() if n.read_at else None,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in sorted(store.notifications, key=lambda x: x.created_at, reverse=True)
+            if n.user_id == uid
+        ]
+        return {"notifications": items}
+
+    @app.post("/api/notifications/{notif_id}/read")
+    async def mark_notification_read(
+        notif_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        now = store.clock.now()
+        with store._lock:
+            for n in store.notifications:
+                if n.id == notif_id and n.user_id == claims["sub"]:
+                    n.read_at = now
+                    return {"read": True}
+        raise HTTPException(status_code=404, detail="notification_not_found")
+
+    @app.get("/api/support-items")
+    async def get_support_items() -> dict[str, Any]:
+        return {
+            "items": [
+                {
+                    "id": i.id,
+                    "category": i.category,
+                    "title": i.title,
+                    "description": i.description,
+                    "contact_label": i.contact_label,
+                    "contact_value": i.contact_value,
+                    "is_urgent": i.is_urgent,
+                    "is_placeholder": i.is_placeholder,
+                }
+                for i in sorted(store.support_items, key=lambda x: x.sort_order)
+            ]
+        }
+
+    @app.get("/api/briefs/current")
+    async def get_current_brief(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        uid = claims["sub"]
+        brief = next((b for b in reversed(list(store.briefs.values())) if b.user_id == uid), None)
+        return {"brief": store._serialize_brief(brief) if brief else None}
+
+    @app.get("/api/briefs/{brief_id}")
+    async def get_brief(
+        brief_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        b = store.briefs.get(brief_id)
+        if not b or b.user_id != claims["sub"]:
+            raise HTTPException(status_code=404, detail="brief_not_found")
+        return {"brief": store._serialize_brief(b)}
+
+    @app.put("/api/briefs/{brief_id}")
+    async def update_brief(
+        brief_id: str,
+        body: BriefUpdateInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return await store.update_brief(claims["sub"], brief_id, body.draft_text)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/briefs/{brief_id}/approve")
+    async def approve_brief(
+        brief_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        try:
+            return await store.approve_brief(claims["sub"], brief_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/briefs/{brief_id}/withhold")
+    async def withhold_brief(
+        brief_id: str, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        try:
+            return {"brief": store.withhold_brief(claims["sub"], brief_id)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/waitlist/withdraw")
+    async def withdraw(
+        body: WithdrawInput, claims: dict[str, Any] = Depends(get_current_user)
+    ) -> dict[str, Any]:
+        return store.withdraw_waitlist(claims["sub"], body.reason)
+
+    # --- Demo Console endpoints (/api/demo/*) ---
+    @app.get("/api/demo/state", dependencies=[Depends(require_demo_access)])
+    async def demo_state() -> dict[str, Any]:
+        chain_ok, count = store.audit.verify_chain()
+        return {
+            "now_utc": store.clock.now().isoformat(),
+            "now_ist": store.clock.now_ist().isoformat(),
+            "offset_seconds": store.clock.offset_seconds,
+            "timer_profile": store.clock.timer_profile,
+            "sn_mode": store.sn.mode,
+            "groq_mode": store.groq_mode,
+            "counters": {
+                "waiting": sum(1 for w in store.waitlist.values() if w.status == "waiting"),
+                "offered": sum(1 for w in store.waitlist.values() if w.status == "offered"),
+                "booked": sum(1 for w in store.waitlist.values() if w.status == "booked"),
+                "slots_open": sum(1 for s in store.slots.values() if s.status in ("open", "released")),
+                "slots_held": sum(1 for s in store.slots.values() if s.status == "held"),
+                "sn_records": len(store.sn.records),
+                "sn_tasks": len(store.sn.tasks),
+                "audit_entries": count,
+                "audit_chain_valid": chain_ok,
+            },
+        }
+
+    @app.post("/api/demo/clock/advance", dependencies=[Depends(require_demo_access)])
+    async def demo_clock_advance(body: ClockAdvanceInput) -> dict[str, Any]:
+        preset_map = {"+1h": 3600, "+1d": 86400, "+7d": 7 * 86400}
+        secs = preset_map[body.preset] if body.preset else (body.seconds or 3600)
+        store.clock.advance(secs)
+        tick = await run_scheduler_tick(store)
+        return {
+            "now_utc": store.clock.now().isoformat(),
+            "now_ist": store.clock.now_ist().isoformat(),
+            "tick": tick,
+        }
+
+    @app.post("/api/demo/tick", dependencies=[Depends(require_demo_access)])
+    async def demo_tick() -> dict[str, Any]:
+        return {"tick": await run_scheduler_tick(store), "now_utc": store.clock.now().isoformat()}
+
+    @app.post("/api/demo/slot/release", dependencies=[Depends(require_demo_access)])
+    async def demo_slot_release(request: Request) -> dict[str, Any]:
+        payload = await request.json() if (await request.body()) else {}
+        return store.release_slot_and_offer(payload.get("slot_id"))
+
+    # --- Wellbeing Adviser endpoints (/api/adviser/*, requires role === 'adviser') ---
+    @app.get("/api/adviser/queue")
+    async def adviser_queue(
+        category: str | None = None,
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.get_adviser_queue(category)
+
+    @app.get("/api/adviser/requests/{request_id}")
+    async def adviser_request_detail(
+        request_id: str,
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.get_adviser_request_detail(request_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/requests/{request_id}/approve-waitlist")
+    async def adviser_approve_waitlist(
+        request_id: str,
+        body: AdviserApproveWaitlistInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return await store.approve_waitlist_by_adviser(
+                claims["student_ref"],
+                request_id,
+                priority=body.priority,
+                internal_notes=body.internal_notes,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/requests/{request_id}/priority")
+    async def adviser_set_priority(
+        request_id: str,
+        body: AdviserPriorityInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return await store.set_priority_by_adviser(
+                claims["student_ref"],
+                request_id,
+                body.priority,
+                body.internal_notes,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/requests/{request_id}/request-clarification")
+    async def adviser_request_clarification(
+        request_id: str,
+        body: AdviserClarificationInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return await store.request_clarification_by_adviser(
+                claims["student_ref"],
+                request_id,
+                body.clarification_note,
+                body.internal_notes,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/tasks/{task_id}/update")
+    async def adviser_update_task(
+        task_id: str,
+        body: AdviserTaskUpdateInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            updated = await store.update_adviser_task(
+                claims["student_ref"],
+                task_id,
+                status=body.status,
+                priority=body.priority,
+                internal_notes=body.internal_notes,
+                department_action=body.department_action,
+                target_department=body.target_department,
+            )
+            return {"task": updated}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # --- Demo Console Adviser simulator endpoints ---
+    @app.get("/api/demo/adviser/queue", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_queue(category: str | None = None) -> dict[str, Any]:
+        return store.get_adviser_queue(category)
+
+    @app.get("/api/demo/adviser/requests/{request_id}", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_request_detail(request_id: str) -> dict[str, Any]:
+        try:
+            return store.get_adviser_request_detail(request_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/demo/adviser/approve-waitlist", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_approve_waitlist(body: AdviserApproveWaitlistInput) -> dict[str, Any]:
+        try:
+            return await store.approve_waitlist_by_adviser(
+                "ADV-MEERA-S",
+                body.request_id or "",
+                priority=body.priority,
+                internal_notes=body.internal_notes,
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/demo/adviser/request-clarification", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_request_clarification(body: AdviserClarificationInput) -> dict[str, Any]:
+        try:
+            return await store.request_clarification_by_adviser(
+                "ADV-MEERA-S",
+                body.request_id or "",
+                body.clarification_note,
+                body.internal_notes,
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/demo/adviser/task-update", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_task_update(body: AdviserTaskUpdateInput) -> dict[str, Any]:
+        try:
+            updated = await store.update_adviser_task(
+                "ADV-MEERA-S",
+                body.task_id or "",
+                status=body.status,
+                priority=body.priority,
+                internal_notes=body.internal_notes,
+                department_action=body.department_action,
+                target_department=body.target_department,
+            )
+            return {"task": updated}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/demo/adviser/decline-share", dependencies=[Depends(require_demo_access)])
+    async def demo_decline_share(body: AdviserDeclineShareInput) -> dict[str, Any]:
+        try:
+            return {"share": await store.handle_declined_share(body.share_id, body.decline_reason)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/demo/config", dependencies=[Depends(require_demo_access)])
+    async def demo_config(body: DemoConfigInput) -> dict[str, Any]:
+        if body.sn_mode:
+            store.sn.mode = body.sn_mode
+        if body.groq_mode:
+            store.groq_mode = body.groq_mode
+        if body.timer_profile:
+            store.clock.timer_profile = body.timer_profile
+        return {
+            "sn_mode": store.sn.mode,
+            "groq_mode": store.groq_mode,
+            "timer_profile": store.clock.timer_profile,
+        }
+
+    @app.post("/api/demo/reset", dependencies=[Depends(require_demo_access)])
+    async def demo_reset() -> dict[str, Any]:
+        store.seed()
+        return {"reset": True, "now_utc": store.clock.now().isoformat()}
+
+    @app.get("/api/demo/audit", dependencies=[Depends(require_demo_access)])
+    async def demo_audit() -> dict[str, Any]:
+        ok, count = store.audit.verify_chain()
+        return {
+            "valid": ok,
+            "count": count,
+            "entries": [
+                {
+                    "seq": e.seq,
+                    "occurred_at": e.occurred_at,
+                    "actor_ref": e.actor_ref,
+                    "action": e.action,
+                    "entity_type": e.entity_type,
+                    "entity_id": e.entity_id,
+                    "metadata": e.metadata_json,
+                    "prev_hash": e.prev_hash,
+                    "row_hash": e.row_hash,
+                }
+                for e in store.audit.entries()[-50:]
+            ],
+        }
+
+    @app.get("/api/demo/audit/verify", dependencies=[Depends(require_demo_access)])
+    async def demo_audit_verify() -> dict[str, Any]:
+        ok, count = store.audit.verify_chain()
+        return {"valid": ok, "verified_count": count}
+
+    return app
+
+
+app = create_app()

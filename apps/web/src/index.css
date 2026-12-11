@@ -1,0 +1,62 @@
+@import 'tailwindcss';
+
+@layer base {
+  :root {
+    --mw-canvas: #f8f9f8;
+    --mw-surface: #ffffff;
+    --mw-surface-subtle: #f3f5f4;
+    --mw-border: #e1e6e3;
+    --mw-ink: #132620;
+    --mw-muted: #52655e;
+    --mw-accent: #1a6354;
+    --mw-accent-hover: #144f43;
+    --mw-warn: #92400e;
+    --mw-urgent: #991b1b;
+  }
+
+  html {
+    font-family:
+      'DM Sans',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    background-color: var(--mw-canvas);
+    color: var(--mw-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family:
+      'Plus Jakarta Sans',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,245 @@
+import type { BlockCode } from './lib/availability';
+
+export interface StudentUser {
+  id: string;
+  student_ref: string;
+  display_name: string;
+  email: string;
+  role?: string;
+  is_minor: boolean;
+  mock_auth?: boolean;
+}
+
+export interface RequestShare {
+  id: string;
+  request_id: string;
+  recipient_code: 'wellbeing' | 'academic' | 'finance' | 'accommodation' | 'other';
+  category: string;
+  draft_text: string;
+  approved_text: string | null;
+  status: string;
+  send_to_servicenow: boolean;
+  sn_number: string | null;
+  decline_reason: string | null;
+  clarification_note: string | null;
+  approved_at: string | null;
+  escalated_at: string | null;
+}
+
+export interface WaitlistEntry {
+  id: string;
+  status: 'awaiting_approval' | 'waiting' | 'offered' | 'booked' | 'withdrawn';
+  joined_at: string;
+  worse_flag: boolean;
+  adviser_priority: 'standard' | 'high';
+  last_checkin_at: string | null;
+  next_checkin_due_at: string | null;
+}
+
+export interface BookedSlot {
+  id: string;
+  counsellor_label: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface WaitlistMeResponse {
+  entry: WaitlistEntry | null;
+  booked_slot: BookedSlot | null;
+  requests: Array<{
+    id: string;
+    status: string;
+    safety_flagged: boolean;
+    shares: RequestShare[];
+    created_at: string;
+  }>;
+}
+
+export interface ActiveOffer {
+  id: string;
+  slot_id: string;
+  counsellor_label: string;
+  starts_at: string;
+  ends_at: string;
+  cascade_depth: number;
+  offered_at: string;
+  expires_at: string;
+  seconds_remaining: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface SupportItem {
+  id: string;
+  category: string;
+  title: string;
+  description: string;
+  contact_label: string;
+  contact_value: string;
+  is_urgent: boolean;
+  is_placeholder: boolean;
+}
+
+export interface BriefItem {
+  id: string;
+  slot_id: string;
+  counsellor_label: string;
+  starts_at: string | null;
+  draft_text: string;
+  approved_text: string | null;
+  status: 'draft' | 'approved' | 'withheld' | 'sent';
+  approved_at: string | null;
+  sent_at: string | null;
+}
+
+export interface AvailabilityResponse {
+  timezone: string;
+  blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+}
+
+export interface DemoStateResponse {
+  now_utc: string;
+  now_ist: string;
+  offset_seconds: number;
+  timer_profile: 'demo' | 'standard';
+  sn_mode: 'mock' | 'live';
+  groq_mode: 'mock' | 'live';
+  counters: {
+    waiting: number;
+    offered: number;
+    booked: number;
+    slots_open: number;
+    slots_held: number;
+    sn_records: number;
+    sn_tasks: number;
+    audit_entries: number;
+    audit_chain_valid: boolean;
+  };
+  pending_offers?: Array<{
+    id: string;
+    slot_id: string;
+    student_ref: string;
+    cascade_depth: number;
+    expires_at: string;
+  }>;
+  sn_records?: Array<Record<string, unknown>>;
+  sn_tasks?: Array<Record<string, unknown>>;
+}
+
+export interface AuditLogEntry {
+  seq: number;
+  occurred_at: string;
+  actor_ref: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  metadata_json: Record<string, unknown>;
+  prev_hash: string;
+  row_hash: string;
+}
+
+export type AdviserTaskCategory =
+  'waitlist_review' | 'worse_checkin' | 'critical_alert' | 'dept_followup';
+export type AdviserTaskPriority = 'critical_p1' | 'high' | 'standard';
+export type AdviserTaskStatus = 'open' | 'in_progress' | 'awaiting_clarification' | 'resolved';
+
+export interface AdviserTask {
+  task_id: string;
+  trigger_key: string;
+  kind: AdviserTaskCategory;
+  category: AdviserTaskCategory;
+  priority: AdviserTaskPriority;
+  status: AdviserTaskStatus;
+  student_ref: string;
+  student_display_name?: string;
+  student_is_minor?: boolean;
+  user_id?: string | null;
+  request_id?: string | null;
+  share_id?: string | null;
+  sn_record_number?: string | null;
+  title: string;
+  approved_context: string;
+  internal_notes: string;
+  assigned_adviser_ref: string | null;
+  sla_due_at: string | null;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+  is_overdue: boolean;
+  waitlist_status: string;
+  last_checkin_mood: string | null;
+}
+
+export interface AdviserQueueRequestItem {
+  request_id: string;
+  student_ref: string;
+  display_name: string;
+  is_minor: boolean;
+  status: string;
+  waitlist_status: string;
+  priority: 'standard' | 'high';
+  last_checkin_mood: string | null;
+  submitted_at: string;
+  approved_summary: string;
+  sn_number: string | null;
+}
+
+export interface AdviserQueueResponse {
+  now_utc: string;
+  counts: {
+    all_open: number;
+    critical_alerts: number;
+    awaiting_waitlist: number;
+    worse_checkins: number;
+    dept_followups: number;
+    overdue: number;
+  };
+  tasks: AdviserTask[];
+  requests: AdviserQueueRequestItem[];
+}
+
+export interface AdviserRequestDetail {
+  request_id: string;
+  status: string;
+  safety_flagged: boolean;
+  submitted_at: string;
+  student: {
+    student_ref: string;
+    display_name: string;
+    is_minor: boolean;
+  };
+  waitlist: {
+    id: string;
+    status: string;
+    adviser_priority: 'standard' | 'high';
+    worse_flag: boolean;
+    last_checkin_mood: string | null;
+    last_checkin_at: string | null;
+    adviser_approved_at: string | null;
+  } | null;
+  consent_summary: {
+    approved_recipients: string[];
+    withheld_count: number;
+  };
+  approved_shares: Array<{
+    id: string;
+    recipient_code: string;
+    category: string;
+    approved_text: string | null;
+    status: string;
+    sn_number: string | null;
+    decline_reason: string | null;
+    clarification_note: string | null;
+    approved_at: string | null;
+    escalated_at: string | null;
+  }>;
+  tasks: AdviserTask[];
+}

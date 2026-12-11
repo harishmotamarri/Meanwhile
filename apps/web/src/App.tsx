@@ -1,0 +1,395 @@
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { SlotOfferModal } from './components/SlotOfferModal';
+import { TopBar, type AppRoute } from './components/TopBar';
+import { usePolling } from './hooks/usePolling';
+import { ApiError, api, setAuthToken } from './lib/api';
+import { createEmptyAvailabilityGrid, type AvailabilityCell } from './lib/availability';
+import { AuthPage } from './pages/AuthPage';
+import { AvailabilityPage } from './pages/AvailabilityPage';
+import { CheckinPage } from './pages/CheckinPage';
+import { ConsentPage } from './pages/ConsentPage';
+import { HomePage } from './pages/HomePage';
+import { IntakePage } from './pages/IntakePage';
+import { SupportPage } from './pages/SupportPage';
+import { UrgentHelpPage } from './pages/UrgentHelpPage';
+import { WithdrawPage } from './pages/WithdrawPage';
+import { STRINGS } from './strings/en';
+import type {
+  ActiveOffer,
+  BriefItem,
+  NotificationItem,
+  RequestShare,
+  StudentUser,
+  SupportItem,
+  WaitlistMeResponse,
+} from './types';
+
+const BriefPage = lazy(() => import('./pages/BriefPage'));
+const DemoConsolePage = lazy(() => import('./pages/DemoConsolePage'));
+const AdviserWorkspacePage = lazy(() => import('./pages/AdviserWorkspacePage'));
+
+const VALID_ROUTES: AppRoute[] = [
+  '/',
+  '/adviser',
+  '/intake',
+  '/consent',
+  '/availability',
+  '/checkin',
+  '/support',
+  '/brief',
+  '/withdraw',
+  '/urgent',
+  '/demo',
+];
+
+function parseRoute(pathname: string): AppRoute {
+  return (VALID_ROUTES.includes(pathname as AppRoute) ? pathname : '/') as AppRoute;
+}
+
+export default function App() {
+  const [route, setRoute] = useState<AppRoute>(() =>
+    typeof window !== 'undefined' ? parseRoute(window.location.pathname) : '/',
+  );
+  const [user, setUser] = useState<StudentUser | null>(null);
+  const [waitlist, setWaitlist] = useState<WaitlistMeResponse | null>(null);
+  const [availability, setAvailability] = useState<AvailabilityCell[]>(() =>
+    createEmptyAvailabilityGrid(),
+  );
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [activeOffer, setActiveOffer] = useState<ActiveOffer | null>(null);
+  const [supportItems, setSupportItems] = useState<SupportItem[]>([]);
+  const [brief, setBrief] = useState<BriefItem | null>(null);
+  const [draftRequest, setDraftRequest] = useState<{
+    requestId: string;
+    shares: RequestShare[];
+  } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
+
+  const isAdviser = user?.role === 'adviser';
+
+  const navigate = useCallback((next: AppRoute) => {
+    setErrorMsg(null);
+    setRoute(next);
+    if (typeof window !== 'undefined' && window.location.pathname !== next) {
+      window.history.pushState({}, '', next);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoute(parseRoute(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const refreshStudentState = useCallback(async () => {
+    if (!user || user.role === 'adviser') return;
+    try {
+      const [wl, avail, notifs, offerRes, briefRes] = await Promise.all([
+        api.getWaitlistMe(),
+        api.getAvailability(),
+        api.getNotifications(),
+        api.getActiveOffer(),
+        api.getCurrentBrief(),
+      ]);
+      setWaitlist(wl);
+      setAvailability(avail.blocks);
+      setNotifications(notifs.notifications);
+      setActiveOffer(offerRes.offer);
+      setBrief(briefRes.brief);
+    } catch {
+      // keep existing UI stable on transient poll errors
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (route === '/support' && supportItems.length === 0) {
+      api
+        .getSupportItems()
+        .then((res) => setSupportItems(res.items))
+        .catch(() => {});
+    }
+  }, [route, supportItems.length]);
+
+  useEffect(() => {
+    if (!user || user.role === 'adviser') return;
+    let active = true;
+    Promise.all([
+      api.getWaitlistMe(),
+      api.getAvailability(),
+      api.getNotifications(),
+      api.getActiveOffer(),
+      api.getCurrentBrief(),
+    ])
+      .then(([wl, avail, notifs, offerRes, briefRes]) => {
+        if (!active) return;
+        setWaitlist(wl);
+        setAvailability(avail.blocks);
+        setNotifications(notifs.notifications);
+        setActiveOffer(offerRes.offer);
+        setBrief(briefRes.brief);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  // 10s polling paused when browser tab is hidden (students only; AdviserWorkspacePage runs its own queue poll)
+  usePolling(refreshStudentState, {
+    enabled: Boolean(user) && !isAdviser && route !== '/urgent',
+    intervalMs: 10_000,
+    pauseWhenHidden: true,
+  });
+
+  const handleLogin = async (studentRef: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.mockLogin(studentRef);
+      setUser(res.user);
+      const sup = await api.getSupportItems();
+      setSupportItems(sup.items);
+      navigate(res.user.role === 'adviser' ? '/adviser' : '/');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+    }
+  };
+
+  const handleSignOut = () => {
+    setAuthToken(null);
+    setUser(null);
+    setWaitlist(null);
+    setActiveOffer(null);
+    setDraftRequest(null);
+    navigate('/');
+  };
+
+  const handleSubmitIntake = async (rawText: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.createRequest(rawText);
+      if (res.safety_triggered) {
+        navigate('/urgent');
+        return;
+      }
+      setDraftRequest({ requestId: res.request_id, shares: res.shares ?? [] });
+      await refreshStudentState();
+      navigate('/consent');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+    }
+  };
+
+  const handleApproveDecisions = async (
+    requestId: string,
+    decisions: Array<{ share_id: string; decision: 'approve' | 'withhold'; edited_text?: string }>,
+  ) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.approveRequest(requestId, decisions);
+      if (res.safety_triggered) {
+        navigate('/urgent');
+        return;
+      }
+      setDraftRequest({ requestId: res.request_id, shares: res.shares ?? [] });
+      await refreshStudentState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+    }
+  };
+
+  const handleDiscardRequest = async (requestId: string) => {
+    setErrorMsg(null);
+    try {
+      await api.deleteRequest(requestId);
+      setDraftRequest(null);
+      await refreshStudentState();
+      navigate('/');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+    }
+  };
+
+  const handleSaveAvailability = async (blocks: AvailabilityCell[]) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.updateAvailability(blocks);
+      setAvailability(res.blocks);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+    }
+  };
+
+  const handleSubmitCheckin = async (mood: 'same' | 'better' | 'worse', noteText: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.submitCheckin(mood, noteText);
+      if (res.safety_triggered) {
+        navigate('/urgent');
+        return res;
+      }
+      await refreshStudentState();
+      return res;
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
+      return { safety_triggered: false };
+    }
+  };
+
+  const handleAcceptOffer = async (offerId: string) => {
+    setOfferErrorMsg(null);
+    try {
+      await api.acceptOffer(offerId);
+      setActiveOffer(null);
+      await refreshStudentState();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setOfferErrorMsg(STRINGS.offerModal.expiredNotice);
+        await refreshStudentState();
+      } else {
+        setOfferErrorMsg(STRINGS.errors.generic);
+      }
+    }
+  };
+
+  const handleDeclineOffer = async (offerId: string) => {
+    setOfferErrorMsg(null);
+    try {
+      await api.declineOffer(offerId);
+      setActiveOffer(null);
+      await refreshStudentState();
+    } catch {
+      setOfferErrorMsg(STRINGS.errors.generic);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f8f9f8] text-[#132620]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#1a6354] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        {STRINGS.brand.skipToContent}
+      </a>
+
+      <TopBar
+        currentRoute={route}
+        isAuthenticated={Boolean(user)}
+        userRole={user?.role}
+        onNavigate={navigate}
+        onSignOut={handleSignOut}
+      />
+
+      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+        {route === '/urgent' ? (
+          <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
+        ) : route === '/demo' ? (
+          <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
+            <DemoConsolePage onStateMutated={refreshStudentState} />
+          </Suspense>
+        ) : route === '/support' ? (
+          <SupportPage items={supportItems} />
+        ) : !user ? (
+          <AuthPage
+            onLogin={handleLogin}
+            onOpenDemo={() => navigate('/demo')}
+            errorMsg={errorMsg}
+          />
+        ) : isAdviser ? (
+          <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
+            <AdviserWorkspacePage user={user} />
+          </Suspense>
+        ) : route === '/intake' ? (
+          <IntakePage onSubmitIntake={handleSubmitIntake} errorMsg={errorMsg} />
+        ) : route === '/consent' && draftRequest ? (
+          <ConsentPage
+            key={`${draftRequest.requestId}:${draftRequest.shares.map((s) => `${s.status}:${s.clarification_note ?? ''}`).join(',')}`}
+            requestId={draftRequest.requestId}
+            shares={draftRequest.shares}
+            onApproveDecisions={handleApproveDecisions}
+            onDiscardRequest={handleDiscardRequest}
+            onBackHome={() => navigate('/')}
+            errorMsg={errorMsg}
+          />
+        ) : route === '/availability' ? (
+          <AvailabilityPage
+            key={availability.map((a) => (a.available ? '1' : '0')).join('')}
+            initialBlocks={availability}
+            onSave={handleSaveAvailability}
+            errorMsg={errorMsg}
+          />
+        ) : route === '/checkin' ? (
+          <CheckinPage onSubmitCheckin={handleSubmitCheckin} errorMsg={errorMsg} />
+        ) : route === '/brief' ? (
+          <Suspense fallback={<p className="text-sm text-[#455a53]">{STRINGS.common.loading}</p>}>
+            <BriefPage
+              key={brief ? `${brief.id}:${brief.status}` : 'empty'}
+              brief={brief}
+              onSaveDraft={async (id, txt) => {
+                const res = await api.updateBrief(id, txt);
+                if (res.safety_triggered) {
+                  navigate('/urgent');
+                  return;
+                }
+                if (res.brief) setBrief(res.brief);
+              }}
+              onApprove={async (id) => {
+                const res = await api.approveBrief(id);
+                if (res.safety_triggered) {
+                  navigate('/urgent');
+                  return;
+                }
+                if (res.brief) setBrief(res.brief);
+                await refreshStudentState();
+              }}
+              onWithhold={async (id) => {
+                const res = await api.withholdBrief(id);
+                setBrief(res.brief);
+                await refreshStudentState();
+              }}
+              errorMsg={errorMsg}
+            />
+          </Suspense>
+        ) : route === '/withdraw' ? (
+          <WithdrawPage
+            onConfirmWithdraw={async (reason) => {
+              await api.withdrawWaitlist(reason);
+              await refreshStudentState();
+            }}
+            onCancel={() => navigate('/')}
+            errorMsg={errorMsg}
+          />
+        ) : (
+          <HomePage
+            user={user}
+            waitlist={waitlist}
+            notifications={notifications}
+            onNavigate={navigate}
+            onOpenConsent={(requestId) => {
+              const found = waitlist?.requests.find((r) => r.id === requestId);
+              if (found) {
+                setDraftRequest({ requestId: found.id, shares: found.shares });
+                navigate('/consent');
+              }
+            }}
+            onMarkRead={async (nid) => {
+              await api.markNotificationRead(nid);
+              await refreshStudentState();
+            }}
+            onSignOut={handleSignOut}
+          />
+        )}
+      </main>
+
+      {user && !isAdviser && activeOffer && route !== '/urgent' && (
+        <SlotOfferModal
+          key={activeOffer.id}
+          offer={activeOffer}
+          onAccept={handleAcceptOffer}
+          onDecline={handleDeclineOffer}
+          errorMsg={offerErrorMsg}
+        />
+      )}
+    </div>
+  );
+}

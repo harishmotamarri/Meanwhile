@@ -1,0 +1,64 @@
+import { ArrowLeft, PhoneCall } from 'lucide-react';
+import { BUNDLED_URGENT_HELPLINES } from '../data/urgentHelp';
+import { STRINGS } from '../strings/en';
+
+interface UrgentHelpPageProps {
+  onReturn: () => void;
+}
+
+export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
+  return (
+    <section
+      aria-live="assertive"
+      aria-labelledby="urgent-help-heading"
+      className="mx-auto max-w-3xl space-y-6"
+    >
+      <div className="rounded-xl border border-[#fecaca] bg-white p-6 sm:p-8">
+        <h1
+          id="urgent-help-heading"
+          className="text-2xl font-bold tracking-tight text-[#991b1b] sm:text-3xl"
+        >
+          {STRINGS.urgent.heading}
+        </h1>
+        <p className="mt-3 max-w-prose text-base leading-relaxed text-[#132620]">
+          {STRINGS.urgent.subheading}
+        </p>
+        <p className="mt-2 text-xs text-[#52655e]">{STRINGS.urgent.offlineReadyNote}</p>
+
+        <ul className="mt-6 divide-y divide-[#e1e6e3] border-t border-[#e1e6e3]">
+          {BUNDLED_URGENT_HELPLINES.map((line) => (
+            <li
+              key={line.id}
+              className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center"
+            >
+              <div>
+                <h2 className="text-base font-semibold text-[#132620]">{line.name}</h2>
+                <p className="mt-1 text-xs text-[#52655e]">
+                  {line.scope} · {line.hours}
+                </p>
+              </div>
+              <a
+                href={`tel:${line.number.split('/')[0].trim()}`}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#991b1b] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#7f1d1d] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#991b1b]"
+              >
+                <PhoneCall className="h-4 w-4" aria-hidden="true" />
+                <span className="font-mono-num">{line.number}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+
+        <div className="mt-6 border-t border-[#e1e6e3] pt-5">
+          <button
+            type="button"
+            onClick={onReturn}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-medium text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>{STRINGS.urgent.returnButton}</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

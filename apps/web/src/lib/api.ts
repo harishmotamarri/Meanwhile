@@ -1,0 +1,404 @@
+import type {
+  ActiveOffer,
+  AdviserQueueResponse,
+  AdviserRequestDetail,
+  AdviserTask,
+  AdviserTaskPriority,
+  AdviserTaskStatus,
+  AuditLogEntry,
+  AvailabilityResponse,
+  BriefItem,
+  DemoStateResponse,
+  NotificationItem,
+  RequestShare,
+  StudentUser,
+  SupportItem,
+  WaitlistMeResponse,
+} from '../types';
+import type { BlockCode } from './availability';
+
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
+
+// Held strictly in JS memory (never persisted in localStorage/sessionStorage).
+let memoryToken: string | null = null;
+let demoKeyMemory: string = (import.meta.env.VITE_DEMO_KEY as string | undefined) || '';
+
+export function setAuthToken(token: string | null): void {
+  memoryToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return memoryToken;
+}
+
+export function setDemoKey(key: string): void {
+  demoKeyMemory = key;
+}
+
+export function getDemoKey(): string {
+  return demoKeyMemory;
+}
+
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit & { isDemo?: boolean } = {},
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryToken) {
+    headers.set('Authorization', `Bearer ${memoryToken}`);
+  }
+  if (options.isDemo && demoKeyMemory) {
+    headers.set('X-Demo-Key', demoKeyMemory);
+  }
+
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const errBody = (await res.json()) as { detail?: string };
+      if (errBody.detail) detail = errBody.detail;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  mockLogin: async (studentRef: string): Promise<{ access_token: string; user: StudentUser }> => {
+    const res = await requestJson<{ access_token: string; user: StudentUser }>('/auth/mock-login', {
+      method: 'POST',
+      body: JSON.stringify({ student_ref: studentRef }),
+    });
+    setAuthToken(res.access_token);
+    return res;
+  },
+
+  getMe: () => requestJson<StudentUser>('/me'),
+
+  getWaitlistMe: () => requestJson<WaitlistMeResponse>('/waitlist/me'),
+
+  createRequest: (rawText: string) =>
+    requestJson<{
+      safety_triggered: boolean;
+      request_id: string;
+      status?: string;
+      used_fallback?: boolean;
+      shares?: RequestShare[];
+    }>('/requests', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: rawText }),
+    }),
+
+  approveRequest: (
+    requestId: string,
+    decisions: Array<{ share_id: string; decision: 'approve' | 'withhold'; edited_text?: string }>,
+  ) =>
+    requestJson<{
+      safety_triggered: boolean;
+      request_id: string;
+      status?: string;
+      shares?: RequestShare[];
+    }>(`/requests/${encodeURIComponent(requestId)}/approval`, {
+      method: 'PUT',
+      body: JSON.stringify({ decisions }),
+    }),
+
+  deleteRequest: (requestId: string) =>
+    requestJson<{ deleted: boolean }>(`/requests/${encodeURIComponent(requestId)}`, {
+      method: 'DELETE',
+    }),
+
+  getAvailability: () => requestJson<AvailabilityResponse>('/availability'),
+
+  updateAvailability: (
+    blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>,
+  ) =>
+    requestJson<AvailabilityResponse>('/availability', {
+      method: 'PUT',
+      body: JSON.stringify({ blocks }),
+    }),
+
+  submitCheckin: (mood: 'same' | 'better' | 'worse', noteText?: string) =>
+    requestJson<{
+      safety_triggered: boolean;
+      checkin_id?: string;
+      mood?: string;
+      tier?: number;
+    }>('/checkins', {
+      method: 'POST',
+      body: JSON.stringify({ mood, note_text: noteText || null }),
+    }),
+
+  getActiveOffer: () => requestJson<{ offer: ActiveOffer | null }>('/offers/active'),
+
+  acceptOffer: (offerId: string) =>
+    requestJson<{ ok: boolean; offer_id: string; slot_id: string }>(
+      `/offers/${encodeURIComponent(offerId)}/accept`,
+      { method: 'POST' },
+    ),
+
+  declineOffer: (offerId: string) =>
+    requestJson<{ ok: boolean }>(`/offers/${encodeURIComponent(offerId)}/decline`, {
+      method: 'POST',
+    }),
+
+  getNotifications: () => requestJson<{ notifications: NotificationItem[] }>('/notifications'),
+
+  markNotificationRead: (notifId: string) =>
+    requestJson<{ read: boolean }>(`/notifications/${encodeURIComponent(notifId)}/read`, {
+      method: 'POST',
+    }),
+
+  getSupportItems: () => requestJson<{ items: SupportItem[] }>('/support-items'),
+
+  getCurrentBrief: () => requestJson<{ brief: BriefItem | null }>('/briefs/current'),
+
+  updateBrief: (briefId: string, draftText: string) =>
+    requestJson<{ safety_triggered: boolean; brief?: BriefItem }>(
+      `/briefs/${encodeURIComponent(briefId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ draft_text: draftText }),
+      },
+    ),
+
+  approveBrief: (briefId: string) =>
+    requestJson<{ safety_triggered: boolean; brief?: BriefItem }>(
+      `/briefs/${encodeURIComponent(briefId)}/approve`,
+      { method: 'POST' },
+    ),
+
+  withholdBrief: (briefId: string) =>
+    requestJson<{ brief: BriefItem }>(`/briefs/${encodeURIComponent(briefId)}/withhold`, {
+      method: 'POST',
+    }),
+
+  withdrawWaitlist: (reason?: string) =>
+    requestJson<{ withdrawn: boolean }>('/waitlist/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    }),
+
+  // Authenticated Wellbeing Adviser endpoints (/api/adviser/*)
+  adviserQueue: (category?: string) =>
+    requestJson<AdviserQueueResponse>(
+      `/adviser/queue${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+    ),
+
+  adviserRequestDetail: (requestId: string) =>
+    requestJson<AdviserRequestDetail>(`/adviser/requests/${encodeURIComponent(requestId)}`),
+
+  adviserApproveWaitlist: (
+    requestId: string,
+    opts?: { priority?: 'standard' | 'high'; internalNotes?: string },
+  ) =>
+    requestJson<{
+      approved: boolean;
+      request_id: string;
+      waitlist_status: string;
+      adviser_priority: string;
+    }>(`/adviser/requests/${encodeURIComponent(requestId)}/approve-waitlist`, {
+      method: 'POST',
+      body: JSON.stringify({
+        priority: opts?.priority,
+        internal_notes: opts?.internalNotes,
+      }),
+    }),
+
+  adviserSetPriority: (requestId: string, priority: 'standard' | 'high', internalNotes?: string) =>
+    requestJson<{
+      request_id: string;
+      adviser_priority: string;
+      waitlist_status: string;
+    }>(`/adviser/requests/${encodeURIComponent(requestId)}/priority`, {
+      method: 'POST',
+      body: JSON.stringify({
+        priority,
+        internal_notes: internalNotes,
+      }),
+    }),
+
+  adviserRequestClarification: (
+    requestId: string,
+    clarificationNote: string,
+    internalNotes?: string,
+  ) =>
+    requestJson<{ request_id: string; status: string }>(
+      `/adviser/requests/${encodeURIComponent(requestId)}/request-clarification`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          clarification_note: clarificationNote,
+          internal_notes: internalNotes,
+        }),
+      },
+    ),
+
+  adviserUpdateTask: (
+    taskId: string,
+    patch: {
+      status?: AdviserTaskStatus;
+      priority?: AdviserTaskPriority;
+      internal_notes?: string;
+      department_action?: 'reassign' | 'resolved';
+      target_department?: string;
+    },
+  ) =>
+    requestJson<{ task: AdviserTask }>(`/adviser/tasks/${encodeURIComponent(taskId)}/update`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
+
+  // Demo console endpoints
+  demoState: () => requestJson<DemoStateResponse>('/demo/state', { isDemo: true }),
+
+  demoAdvanceClock: (preset: '+1h' | '+1d' | '+7d') =>
+    requestJson<{ now_utc: string; now_ist: string; tick: Record<string, number> }>(
+      '/demo/clock/advance',
+      {
+        method: 'POST',
+        isDemo: true,
+        body: JSON.stringify({ preset }),
+      },
+    ),
+
+  demoTick: () =>
+    requestJson<{ tick: Record<string, number> }>('/demo/tick', {
+      method: 'POST',
+      isDemo: true,
+    }),
+
+  demoReleaseSlot: () =>
+    requestJson<Record<string, unknown>>('/demo/slot/release', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({}),
+    }),
+
+  demoSetPriority: (studentRef: string, priority: 'standard' | 'high') =>
+    requestJson<{ student_ref: string; adviser_priority: string }>('/demo/adviser/set-priority', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({ student_ref: studentRef, priority }),
+    }),
+
+  demoDeclineShare: (shareId: string, declineReason: string) =>
+    requestJson<{ share: RequestShare }>('/demo/adviser/decline-share', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({ share_id: shareId, decline_reason: declineReason }),
+    }),
+
+  demoAdviserQueue: (category?: string) =>
+    requestJson<AdviserQueueResponse>(
+      `/demo/adviser/queue${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+      { isDemo: true },
+    ),
+
+  demoAdviserRequestDetail: (requestId: string) =>
+    requestJson<AdviserRequestDetail>(`/demo/adviser/requests/${encodeURIComponent(requestId)}`, {
+      isDemo: true,
+    }),
+
+  demoAdviserApproveWaitlist: (
+    requestId: string,
+    opts?: { priority?: 'standard' | 'high'; internalNotes?: string },
+  ) =>
+    requestJson<{
+      approved: boolean;
+      request_id: string;
+      waitlist_status: string;
+      adviser_priority: string;
+    }>('/demo/adviser/approve-waitlist', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({
+        request_id: requestId,
+        priority: opts?.priority,
+        internal_notes: opts?.internalNotes,
+      }),
+    }),
+
+  demoAdviserRequestClarification: (
+    requestId: string,
+    clarificationNote: string,
+    internalNotes?: string,
+  ) =>
+    requestJson<{ request_id: string; status: string }>('/demo/adviser/request-clarification', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({
+        request_id: requestId,
+        clarification_note: clarificationNote,
+        internal_notes: internalNotes,
+      }),
+    }),
+
+  demoAdviserTaskUpdate: (
+    taskId: string,
+    patch: {
+      status?: AdviserTaskStatus;
+      priority?: AdviserTaskPriority;
+      internal_notes?: string;
+      department_action?: 'reassign' | 'resolved';
+      target_department?: string;
+    },
+  ) =>
+    requestJson<{ task: AdviserTask }>('/demo/adviser/task-update', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify({ task_id: taskId, ...patch }),
+    }),
+
+  demoAdviserSeedSamples: () =>
+    requestJson<AdviserQueueResponse>('/demo/adviser/seed-samples', {
+      method: 'POST',
+      isDemo: true,
+    }),
+
+  demoConfig: (cfg: {
+    sn_mode?: 'mock' | 'live';
+    groq_mode?: 'mock' | 'live';
+    timer_profile?: 'demo' | 'standard';
+  }) =>
+    requestJson<{ sn_mode: string; groq_mode: string; timer_profile: string }>('/demo/config', {
+      method: 'POST',
+      isDemo: true,
+      body: JSON.stringify(cfg),
+    }),
+
+  demoReset: () =>
+    requestJson<{ reset: boolean }>('/demo/reset', {
+      method: 'POST',
+      isDemo: true,
+    }),
+
+  demoAudit: () =>
+    requestJson<{ valid: boolean; count: number; entries: AuditLogEntry[] }>('/demo/audit', {
+      isDemo: true,
+    }),
+
+  demoVerifyAudit: () =>
+    requestJson<{ valid: boolean; verified_count: number }>('/demo/audit/verify', {
+      isDemo: true,
+    }),
+};

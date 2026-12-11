@@ -1,0 +1,1672 @@
+from __future__ import annotations
+
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.audit import AppendOnlyAuditChain
+from app.clock import VirtualClock, add_working_days
+from app.safety import URGENT_HELPLINES, evaluate_safety
+from app.sn_adapter import SnAdapter
+from app.splitter import SplitOutput, sanitize_department_draft, split_student_request
+
+
+@dataclass
+class UserRec:
+    id: str
+    student_ref: str
+    display_name: str
+    email: str
+    role: str
+    is_minor: bool
+
+
+@dataclass
+class ShareRec:
+    id: str
+    request_id: str
+    user_id: str
+    recipient_code: str
+    category: str
+    draft_text: str
+    approved_text: str | None = None
+    status: str = "pending_approval"
+    send_to_servicenow: bool = True
+    sn_sys_id: str | None = None
+    sn_number: str | None = None
+    decline_reason: str | None = None
+    clarification_note: str | None = None
+    clarification_requested_at: datetime | None = None
+    sla_due_at: datetime | None = None
+    last_dept_update_at: datetime | None = None
+    escalated_at: datetime | None = None
+    approved_at: datetime | None = None
+    sent_at: datetime | None = None
+
+
+@dataclass
+class RequestRec:
+    id: str
+    user_id: str
+    raw_text: str
+    safety_flagged: bool
+    status: str
+    share_ids: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass
+class WaitlistEntryRec:
+    id: str
+    user_id: str
+    joined_at: datetime
+    status: str  # awaiting_approval | waiting | offered | booked | withdrawn
+    worse_flag: bool = False
+    worse_flagged_at: datetime | None = None
+    adviser_priority: str = "standard"  # standard | high
+    adviser_approved_at: datetime | None = None
+    adviser_approved_by: str | None = None
+    last_checkin_mood: str | None = None
+    last_checkin_at: datetime | None = None
+    next_checkin_due_at: datetime | None = None
+    reminder_sent_at: datetime | None = None
+    withdrawn_at: datetime | None = None
+    withdrawal_reason: str | None = None
+
+    @property
+    def tier(self) -> int:
+        return 1 if (self.worse_flag or self.adviser_priority == "high") else 2
+
+
+@dataclass
+class SlotRec:
+    id: str
+    counsellor_label: str
+    starts_at: datetime
+    ends_at: datetime
+    day_of_week: int
+    block_code: str
+    status: str  # open | held | booked | released
+    held_by_user_id: str | None = None
+    booked_by_user_id: str | None = None
+    sn_slot_id: str = ""
+
+
+@dataclass
+class OfferRec:
+    id: str
+    slot_id: str
+    user_id: str
+    waitlist_entry_id: str
+    cascade_depth: int
+    status: str  # pending | accepted | declined | expired
+    offered_at: datetime
+    expires_at: datetime
+    responded_at: datetime | None = None
+
+
+@dataclass
+class CheckinRec:
+    id: str
+    user_id: str
+    mood: str
+    note_text: str | None
+    safety_flagged: bool
+    created_at: datetime
+
+
+@dataclass
+class BriefRec:
+    id: str
+    user_id: str
+    slot_id: str
+    draft_text: str
+    approved_text: str | None = None
+    status: str = "draft"  # draft | approved | withheld | sent
+    approved_at: datetime | None = None
+    sent_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass
+class NotificationRec:
+    id: str
+    user_id: str
+    kind: str
+    title: str
+    body: str
+    read_at: datetime | None
+    created_at: datetime
+
+
+@dataclass
+class SupportItemRec:
+    id: str
+    category: str
+    title: str
+    description: str
+    contact_label: str
+    contact_value: str
+    is_urgent: bool
+    is_placeholder: bool
+    sort_order: int
+
+
+class MeanwhileStore:
+    """Thread-safe state store enforcing Supabase RPC & immutability contracts."""
+
+    def __init__(
+        self,
+        *,
+        clock: VirtualClock,
+        sn_adapter: SnAdapter,
+        groq_mode: str = "mock",
+        groq_api_key: str = "",
+        groq_model: str = "llama-3.3-70b-versatile",
+        groq_timeout_seconds: float = 8.0,
+    ) -> None:
+        self._lock = threading.RLock()
+        self.clock = clock
+        self.sn = sn_adapter
+        self.groq_mode = groq_mode
+        self.groq_api_key = groq_api_key
+        self.groq_model = groq_model
+        self.groq_timeout_seconds = groq_timeout_seconds
+        self.audit = AppendOnlyAuditChain()
+
+        self.users: dict[str, UserRec] = {}
+        self.users_by_ref: dict[str, UserRec] = {}
+        self.requests: dict[str, RequestRec] = {}
+        self.shares: dict[str, ShareRec] = {}
+        self.waitlist: dict[str, WaitlistEntryRec] = {}
+        self.availability: dict[str, dict[tuple[int, str], bool]] = {}
+        self.slots: dict[str, SlotRec] = {}
+        self.offers: dict[str, OfferRec] = {}
+        self.checkins: list[CheckinRec] = []
+        self.briefs: dict[str, BriefRec] = {}
+        self.notifications: list[NotificationRec] = []
+        self.support_items: list[SupportItemRec] = []
+
+        self.seed()
+
+    def seed(self) -> None:
+        with self._lock:
+            base_now = datetime(2026, 12, 11, 4, 0, 0, tzinfo=timezone.utc)
+            self.clock.reset(base_now)
+            self.sn.reset()
+            self.audit.clear_for_demo_reset()
+
+            self.users.clear()
+            self.users_by_ref.clear()
+            self.requests.clear()
+            self.shares.clear()
+            self.waitlist.clear()
+            self.availability.clear()
+            self.slots.clear()
+            self.offers.clear()
+            self.checkins.clear()
+            self.briefs.clear()
+            self.notifications.clear()
+            self.support_items.clear()
+
+            seeded_users = [
+                UserRec("10000000-0000-0000-0000-000000000001", "STU-AISHA", "Aisha Khan", "aisha.khan@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000002", "STU-ROHAN", "Rohan Verma", "rohan.verma@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000003", "STU-MEERA", "Meera Nair", "meera.nair@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000004", "STU-KABIR", "Kabir Mehta", "kabir.mehta@university.edu", "student", True),
+                UserRec("10000000-0000-0000-0000-000000000005", "STU-PRIYA", "Priya Iyer", "priya.iyer@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000006", "STU-DEV", "Dev Kulkarni", "dev.kulkarni@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000007", "STU-ANANYA", "Ananya Sen", "ananya.sen@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000008", "STU-ZOYA", "Zoya Siddiqui", "zoya.siddiqui@university.edu", "student", False),
+                UserRec("10000000-0000-0000-0000-000000000099", "ADV-MEERA-S", "Meera Sharma (Adviser)", "adviser.wellbeing@university.edu", "adviser", False),
+            ]
+            for u in seeded_users:
+                self.users[u.id] = u
+                self.users_by_ref[u.student_ref] = u
+                self.availability[u.id] = {
+                    (d, b): False for d in range(1, 6) for b in ("morning", "midday", "afternoon")
+                }
+
+            # Default availability for waiting students
+            for uid in (
+                "10000000-0000-0000-0000-000000000001",
+                "10000000-0000-0000-0000-000000000002",
+                "10000000-0000-0000-0000-000000000003",
+                "10000000-0000-0000-0000-000000000004",
+                "10000000-0000-0000-0000-000000000005",
+                "10000000-0000-0000-0000-000000000006",
+                "10000000-0000-0000-0000-000000000007",
+            ):
+                self.availability[uid][(1, "morning")] = True
+                self.availability[uid][(2, "midday")] = True
+                self.availability[uid][(3, "morning")] = True
+
+            # Seed waitlist entries (Aisha joins awaiting_approval when she approves her wellbeing share)
+            wl_defs = [
+                ("10000000-0000-0000-0000-000000000002", -10, "waiting", False, "standard"),
+                ("10000000-0000-0000-0000-000000000003", -9, "waiting", False, "high"),
+                ("10000000-0000-0000-0000-000000000004", -8, "waiting", False, "standard"),
+                ("10000000-0000-0000-0000-000000000005", -7, "waiting", False, "standard"),
+                ("10000000-0000-0000-0000-000000000006", -6, "waiting", False, "standard"),
+                ("10000000-0000-0000-0000-000000000007", -5, "waiting", False, "standard"),
+                ("10000000-0000-0000-0000-000000000008", -4, "booked", False, "standard"),
+            ]
+            for uid, day_off, st, wf, ap in wl_defs:
+                joined = base_now + timedelta(days=day_off)
+                self.waitlist[uid] = WaitlistEntryRec(
+                    id=str(uuid.uuid4()),
+                    user_id=uid,
+                    joined_at=joined,
+                    status=st,
+                    worse_flag=wf,
+                    adviser_priority=ap,
+                    adviser_approved_at=joined,
+                    adviser_approved_by="ADV-MEERA-S",
+                    last_checkin_mood="same",
+                    last_checkin_at=joined,
+                    next_checkin_due_at=joined + timedelta(days=7),
+                )
+
+            slot_specs = [
+                ("30000000-0000-0000-0000-000000000001", "Counsellor A", "2026-12-14T04:00:00Z", 1, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-001"),
+                ("30000000-0000-0000-0000-000000000002", "Counsellor B", "2026-12-14T07:30:00Z", 1, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-002"),
+                ("30000000-0000-0000-0000-000000000003", "Counsellor A", "2026-12-15T04:30:00Z", 2, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-003"),
+                ("30000000-0000-0000-0000-000000000004", "Counsellor C", "2026-12-15T10:00:00Z", 2, "afternoon", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-004"),
+                ("30000000-0000-0000-0000-000000000005", "Counsellor B", "2026-12-16T04:00:00Z", 3, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-005"),
+                ("30000000-0000-0000-0000-000000000006", "Counsellor A", "2026-12-16T07:00:00Z", 3, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-006"),
+                ("30000000-0000-0000-0000-000000000007", "Counsellor C", "2026-12-17T04:30:00Z", 4, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-007"),
+                ("30000000-0000-0000-0000-000000000008", "Counsellor B", "2026-12-17T10:30:00Z", 4, "afternoon", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-008"),
+                ("30000000-0000-0000-0000-000000000009", "Counsellor A", "2026-12-18T04:00:00Z", 5, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-009"),
+                ("30000000-0000-0000-0000-000000000010", "Counsellor C", "2026-12-18T07:30:00Z", 5, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-010"),
+                ("30000000-0000-0000-0000-000000000011", "Counsellor B", "2026-12-21T04:30:00Z", 1, "morning", "open", None, "SN-SLOT-011"),
+                ("30000000-0000-0000-0000-000000000012", "Counsellor A", "2026-12-22T07:00:00Z", 2, "midday", "open", None, "SN-SLOT-012"),
+            ]
+            for sid, label, start_iso, dow, blk, st, booked_uid, sn_id in slot_specs:
+                starts = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+                self.slots[sid] = SlotRec(
+                    id=sid,
+                    counsellor_label=label,
+                    starts_at=starts,
+                    ends_at=starts + timedelta(minutes=50),
+                    day_of_week=dow,
+                    block_code=blk,
+                    status=st,
+                    booked_by_user_id=booked_uid,
+                    sn_slot_id=sn_id,
+                )
+
+            support_specs = [
+                ("40000000-0000-0000-0000-000000000001", "wellbeing", "Campus Drop-in Listening Room", "Quiet 20-minute non-clinical listening sessions on weekdays without a referral.", "Student Union Block B, Room 102", "+91-80-2345-6101", False, 1),
+                ("40000000-0000-0000-0000-000000000002", "academic", "Academic Mitigating Circumstances Desk", "Request assignment extensions or exam adjustments with minimal paperwork.", "Academic Registry, Ground Floor", "academic.support@university.edu", False, 2),
+                ("40000000-0000-0000-0000-000000000003", "finance", "Student Hardship & Fee Deferral Office", "Confidential short-term bursaries and tuition instalment options.", "Student Finance Counter, Admin Wing", "finance.aid@university.edu", False, 3),
+                ("40000000-0000-0000-0000-000000000004", "accommodation", "Hostel & Housing Warden Desk", "Room changes, quiet-floor requests, and off-campus housing guidance.", "Residential Life Office, Block A", "housing.warden@university.edu", False, 4),
+                ("40000000-0000-0000-0000-000000000005", "peer", "Peer Listener Circle", "Trained senior student volunteers for evening study and settling-in chats.", "Tue & Thu 18:00–19:30 IST · Library Annex", "peer.circle@university.edu", False, 5),
+                ("40000000-0000-0000-0000-000000000006", "wellbeing", "Guided Breathing & Sleep Audio Library", "Offline-friendly 5-minute 4-7-8 grounding and wind-down exercises while you wait.", "Student Wellbeing Quiet Pod, Room B14", "wellness.library@university.edu", False, 6),
+                ("40000000-0000-0000-0000-000000000007", "other", "International & First-Gen Student Cell", "Help with documentation, local transit, and campus orientation.", "Student Hub Room 104", "student.hub@university.edu", False, 7),
+                ("40000000-0000-0000-0000-000000000008", "urgent", "Campus 24/7 Duty Security & Care Line", "Immediate on-campus safety escort and urgent after-hours care.", "Main Gate Desk (24/7)", "+91-80-2345-0112", True, 8),
+            ]
+            for sid, cat, title, desc, clbl, cval, urg, order in support_specs:
+                self.support_items.append(
+                    SupportItemRec(
+                        id=sid,
+                        category=cat,
+                        title=title,
+                        description=desc,
+                        contact_label=clbl,
+                        contact_value=cval,
+                        is_urgent=urg,
+                        is_placeholder=False,
+                        sort_order=order,
+                    )
+                )
+
+            self.audit.append(
+                occurred_at=self.clock.now(),
+                actor_ref="system:seed",
+                action="demo.reset",
+                entity_type="system",
+                entity_id="seed-v1",
+                metadata={"students": len(self.users), "slots": len(self.slots)},
+            )
+
+    def _add_notification(self, user_id: str, kind: str, title: str, body: str) -> NotificationRec:
+        rec = NotificationRec(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            kind=kind,
+            title=title,
+            body=body,
+            read_at=None,
+            created_at=self.clock.now(),
+        )
+        self.notifications.append(rec)
+        return rec
+
+    def _student_approved_wellbeing_context(self, user_id: str) -> str:
+        approved_wb = [
+            s
+            for s in self.shares.values()
+            if s.user_id == user_id
+            and s.recipient_code == "wellbeing"
+            and s.approved_text
+            and s.status in ("approved", "sent")
+        ]
+        approved_wb.sort(key=lambda s: s.approved_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        if approved_wb and approved_wb[0].approved_text:
+            return f"Previously approved wellbeing context: {approved_wb[0].approved_text}"
+        return "No prior student-approved wellbeing text on file (raw unapproved draft withheld per privacy policy)."
+
+    async def _trigger_critical_safety_alert(
+        self, *, user_id: str, source: str, entity_id: str, now: datetime
+    ) -> dict[str, Any]:
+        user = self.users[user_id]
+        approved_ctx = self._student_approved_wellbeing_context(user_id)
+        ctx = (
+            f"Urgent help screen displayed ({source}) at {now.isoformat()}. "
+            "Immediate wellbeing outreach protocol active (112 / Tele-MANAS / KIRAN shown to student). "
+            f"{approved_ctx}"
+        )
+        return await self.sn.create_task(
+            trigger_key=f"critical_alert:{source}:{entity_id}",
+            category="critical_alert",
+            priority="critical_p1",
+            student_ref=user.student_ref,
+            user_id=user_id,
+            request_id=entity_id if source in ("intake", "approval_edit") else None,
+            title=f"CRITICAL P1 Alert ({source}): {user.student_ref}",
+            approved_context=ctx,
+            sla_due_at=now + timedelta(minutes=15),
+            now=now,
+        )
+
+    async def create_request(self, user_id: str, raw_text: str) -> dict[str, Any]:
+        now = self.clock.now()
+        safety = evaluate_safety(raw_text)
+        if safety.triggered:
+            req_id = str(uuid.uuid4())
+            with self._lock:
+                self.requests[req_id] = RequestRec(
+                    id=req_id,
+                    user_id=user_id,
+                    raw_text=raw_text,
+                    safety_flagged=True,
+                    status="urgent_triggered",
+                    share_ids=[],
+                    created_at=now,
+                    updated_at=now,
+                )
+            await self._trigger_critical_safety_alert(
+                user_id=user_id, source="intake", entity_id=req_id, now=now
+            )
+            with self._lock:
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="safety.triggered",
+                    entity_type="request",
+                    entity_id=req_id,
+                    metadata={"source": "intake", "p1_alert_created": True},
+                )
+            return {
+                "safety_triggered": True,
+                "urgent_helplines": URGENT_HELPLINES,
+                "request_id": req_id,
+            }
+
+        split_out: SplitOutput = await split_student_request(
+            raw_text,
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+
+        with self._lock:
+            req_id = str(uuid.uuid4())
+            share_ids: list[str] = []
+            shares_payload: list[dict[str, Any]] = []
+            for need in split_out.needs:
+                share_id = str(uuid.uuid4())
+                status = "signposted" if need.recipient_code == "other" else "pending_approval"
+                share = ShareRec(
+                    id=share_id,
+                    request_id=req_id,
+                    user_id=user_id,
+                    recipient_code=need.recipient_code,
+                    category=need.category,
+                    draft_text=need.draft_text,
+                    status=status,
+                    send_to_servicenow=need.send_to_servicenow,
+                )
+                self.shares[share_id] = share
+                share_ids.append(share_id)
+                shares_payload.append(self._serialize_share(share))
+
+            self.requests[req_id] = RequestRec(
+                id=req_id,
+                user_id=user_id,
+                raw_text=raw_text,
+                safety_flagged=False,
+                status="pending_consent",
+                share_ids=share_ids,
+                created_at=now,
+                updated_at=now,
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="request.created",
+                entity_type="request",
+                entity_id=req_id,
+                metadata={"share_count": len(share_ids), "used_fallback": split_out.used_fallback},
+            )
+            return {
+                "safety_triggered": False,
+                "request_id": req_id,
+                "status": "pending_consent",
+                "used_fallback": split_out.used_fallback,
+                "shares": shares_payload,
+            }
+
+    async def apply_approval(
+        self, user_id: str, request_id: str, decisions: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        safety_hit = False
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req or req.user_id != user_id:
+                raise KeyError("request_not_found")
+
+            # Re-run safety check on any edited text BEFORE saving or sending
+            for dec in decisions:
+                edited = dec.get("edited_text")
+                if dec["decision"] == "approve" and edited:
+                    safety = evaluate_safety(edited)
+                    if safety.triggered:
+                        req.safety_flagged = True
+                        req.status = "urgent_triggered"
+                        safety_hit = True
+                        break
+
+        if safety_hit:
+            await self._trigger_critical_safety_alert(
+                user_id=user_id, source="approval_edit", entity_id=request_id, now=now
+            )
+            with self._lock:
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="safety.triggered",
+                    entity_type="request",
+                    entity_id=request_id,
+                    metadata={"source": "approval_edit", "p1_alert_created": True},
+                )
+            return {
+                "safety_triggered": True,
+                "urgent_helplines": URGENT_HELPLINES,
+                "request_id": request_id,
+            }
+
+        with self._lock:
+            req = self.requests[request_id]
+            to_send: list[ShareRec] = []
+            for dec in decisions:
+                share = self.shares.get(dec["share_id"])
+                if not share or share.request_id != request_id or share.user_id != user_id:
+                    raise KeyError("share_not_found")
+                is_clar_resubmit = share.status == "clarification_requested"
+                if share.approved_at is not None and not is_clar_resubmit:
+                    raise ValueError("approved_text_immutable")
+
+                if dec["decision"] == "withhold":
+                    share.status = "withheld"
+                    share.clarification_note = None
+                    self.audit.append(
+                        occurred_at=now,
+                        actor_ref=self.users[user_id].student_ref,
+                        action="share.withheld",
+                        entity_type="request_share",
+                        entity_id=share.id,
+                        metadata={"recipient_code": share.recipient_code},
+                    )
+                else:
+                    text_to_approve = (dec.get("edited_text") or share.draft_text).strip()
+                    if share.recipient_code in ("academic", "finance", "accommodation"):
+                        text_to_approve = sanitize_department_draft(share.recipient_code, text_to_approve)
+                        share.sla_due_at = add_working_days(now, 3)
+                        share.last_dept_update_at = now
+                    share.approved_text = text_to_approve[:500]
+                    share.approved_at = now
+                    share.status = "approved"
+                    share.clarification_note = None
+                    if share.send_to_servicenow and share.recipient_code != "other":
+                        to_send.append(share)
+                    if share.recipient_code == "wellbeing":
+                        existing_wl = self.waitlist.get(user_id)
+                        if not existing_wl or existing_wl.status == "withdrawn":
+                            self.waitlist[user_id] = WaitlistEntryRec(
+                                id=existing_wl.id if existing_wl else str(uuid.uuid4()),
+                                user_id=user_id,
+                                joined_at=now,
+                                status="awaiting_approval",
+                                last_checkin_mood=existing_wl.last_checkin_mood if existing_wl else None,
+                            )
+                            self._add_notification(
+                                user_id,
+                                "waitlist_awaiting_approval",
+                                "Shared for adviser review",
+                                "A wellbeing adviser is reviewing your approved request before adding you to the counselling waiting list.",
+                            )
+                        elif is_clar_resubmit:
+                            self._add_notification(
+                                user_id,
+                                "clarification_submitted",
+                                "Updated note sent to adviser",
+                                "Thank you for updating your wording. An adviser will review it shortly.",
+                            )
+                    self.audit.append(
+                        occurred_at=now,
+                        actor_ref=self.users[user_id].student_ref,
+                        action="share.clarification_resubmitted" if is_clar_resubmit else "share.approved",
+                        entity_type="request_share",
+                        entity_id=share.id,
+                        metadata={"recipient_code": share.recipient_code},
+                    )
+
+            req_shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
+            approved_labels = [s.recipient_code for s in req_shares if s.status in ("approved", "sent")]
+            withheld_count = sum(1 for s in req_shares if s.status == "withheld")
+            consent_summary = f"Approved: {', '.join(approved_labels) or 'none'}; Kept private: {withheld_count}"
+            wl = self.waitlist.get(user_id)
+            student_ref = self.users[user_id].student_ref
+
+        # Send approved shares outside lock to ServiceNow
+        for share in to_send:
+            if share.sn_sys_id:
+                await self.sn.update_request_record(
+                    share.sn_sys_id,
+                    state=(
+                        "awaiting_waitlist_approval"
+                        if share.recipient_code == "wellbeing" and wl and wl.status == "awaiting_approval"
+                        else "new"
+                    ),
+                    waitlist_status=wl.status if wl else "not_joined",
+                    priority=wl.adviser_priority if wl else "standard",
+                    clear_clarification_note=True,
+                    approved_summary=share.approved_text or "",
+                )
+                with self._lock:
+                    share.status = "sent"
+                    share.sent_at = now
+            else:
+                sn_res = await self.sn.create_request_record(
+                    student_ref=student_ref,
+                    recipient_code=share.recipient_code,
+                    approved_text=share.approved_text or "",
+                    now=now,
+                    waitlist_status=wl.status if wl else "not_joined",
+                    priority=wl.adviser_priority if wl else "standard",
+                    consent_summary=consent_summary,
+                    last_checkin_mood=(wl.last_checkin_mood if wl and wl.last_checkin_mood else "none"),
+                )
+                with self._lock:
+                    share.sn_sys_id = sn_res["sys_id"]
+                    share.sn_number = sn_res["number"]
+                    share.status = "sent"
+                    share.sent_at = now
+
+            if share.recipient_code == "wellbeing":
+                trigger_key = f"waitlist_review:{req.id}"
+                existing_task = next((t for t in self.sn.tasks if t.get("trigger_key") == trigger_key), None)
+                if existing_task:
+                    self.sn.update_task(
+                        existing_task["task_id"],
+                        now=now,
+                        status="open",
+                        approved_context=share.approved_text or "",
+                    )
+                else:
+                    await self.sn.create_task(
+                        trigger_key=trigger_key,
+                        category="waitlist_review",
+                        priority="high" if wl and wl.adviser_priority == "high" else "standard",
+                        student_ref=student_ref,
+                        user_id=user_id,
+                        request_id=req.id,
+                        share_id=share.id,
+                        sn_record_number=share.sn_number,
+                        title=f"Waitlist review requested: {student_ref}",
+                        approved_context=share.approved_text or "",
+                        sla_due_at=add_working_days(now, 1),
+                        now=now,
+                    )
+
+        with self._lock:
+            shares = [self._serialize_share(self.shares[sid]) for sid in req.share_ids]
+            if any(self.shares[sid].status in ("approved", "sent") for sid in req.share_ids):
+                req.status = "approved"
+            req.updated_at = now
+            return {
+                "safety_triggered": False,
+                "request_id": req.id,
+                "status": req.status,
+                "shares": shares,
+            }
+
+    def delete_request(self, user_id: str, request_id: str) -> bool:
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req or req.user_id != user_id:
+                return False
+            for sid in req.share_ids:
+                share = self.shares.get(sid)
+                if share and share.approved_at is not None:
+                    raise ValueError("cannot_delete_approved_request")
+            for sid in req.share_ids:
+                self.shares.pop(sid, None)
+            del self.requests[request_id]
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="request.deleted",
+                entity_type="request",
+                entity_id=request_id,
+                metadata={},
+            )
+            return True
+
+    def get_availability(self, user_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            grid = self.availability[user_id]
+            return [
+                {"day_of_week": d, "block_code": b, "available": grid[(d, b)]}
+                for d in range(1, 6)
+                for b in ("morning", "midday", "afternoon")
+            ]
+
+    def update_availability(self, user_id: str, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        now = self.clock.now()
+        with self._lock:
+            grid = self.availability[user_id]
+            for item in blocks:
+                grid[(int(item["day_of_week"]), str(item["block_code"]))] = bool(item["available"])
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="availability.updated",
+                entity_type="user",
+                entity_id=user_id,
+                metadata={"selected_count": sum(1 for v in grid.values() if v)},
+            )
+            return self.get_availability(user_id)
+
+    async def submit_checkin(self, user_id: str, mood: str, note_text: str | None) -> dict[str, Any]:
+        now = self.clock.now()
+        safety = evaluate_safety(note_text)
+        if safety.triggered:
+            chk_id = str(uuid.uuid4())
+            with self._lock:
+                self.checkins.append(
+                    CheckinRec(
+                        id=chk_id,
+                        user_id=user_id,
+                        mood=mood,
+                        note_text=note_text,
+                        safety_flagged=True,
+                        created_at=now,
+                    )
+                )
+            await self._trigger_critical_safety_alert(
+                user_id=user_id, source="checkin", entity_id=chk_id, now=now
+            )
+            with self._lock:
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="safety.triggered",
+                    entity_type="checkin",
+                    entity_id=chk_id,
+                    metadata={"source": "checkin", "p1_alert_created": True},
+                )
+            return {"safety_triggered": True, "urgent_helplines": URGENT_HELPLINES}
+
+        with self._lock:
+            wl = self.waitlist.get(user_id)
+            if not wl:
+                wl = WaitlistEntryRec(
+                    id=str(uuid.uuid4()),
+                    user_id=user_id,
+                    joined_at=now,
+                    status="waiting",
+                )
+                self.waitlist[user_id] = wl
+            wl.last_checkin_at = now
+            wl.last_checkin_mood = mood
+            wl.next_checkin_due_at = now + timedelta(seconds=self.clock.checkin_interval_seconds())
+            wl.reminder_sent_at = None
+            if mood == "worse":
+                wl.worse_flag = True
+                wl.worse_flagged_at = now
+
+            chk = CheckinRec(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                mood=mood,
+                note_text=note_text,
+                safety_flagged=False,
+                created_at=now,
+            )
+            self.checkins.append(chk)
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="checkin.submitted",
+                entity_type="checkin",
+                entity_id=chk.id,
+                metadata={"mood": mood, "tier": wl.tier},
+            )
+
+        sla_task = None
+        if mood == "worse":
+            sla_task = await self.sn.create_worse_checkin_sla_task(
+                student_ref=self.users[user_id].student_ref,
+                user_id=user_id,
+                checkin_id=chk.id,
+                now=now,
+            )
+            with self._lock:
+                self._add_notification(
+                    user_id,
+                    "worse_checkin_logged",
+                    "We heard you — priority review requested",
+                    "Your check-in has been noted so an adviser can review within 1 working day.",
+                )
+
+        return {
+            "safety_triggered": False,
+            "checkin_id": chk.id,
+            "mood": mood,
+            "tier": self.waitlist[user_id].tier,
+            "sla_task": sla_task,
+        }
+
+    def release_slot_and_offer(self, slot_id: str | None = None, cascade_depth: int = 1) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            slot: SlotRec | None = None
+            if slot_id:
+                slot = self.slots.get(slot_id)
+            else:
+                # Pick first booked slot that matches a waiting Tier-1 or longest-waiting student
+                for s in sorted(self.slots.values(), key=lambda x: x.starts_at):
+                    if s.status in ("booked", "open", "released"):
+                        slot = s
+                        break
+            if not slot:
+                return {"created": False, "reason": "no_slot_found"}
+
+            if slot.booked_by_user_id and slot.booked_by_user_id in self.waitlist:
+                prev_wl = self.waitlist[slot.booked_by_user_id]
+                if prev_wl.status == "booked":
+                    prev_wl.status = "waiting"
+            slot.booked_by_user_id = None
+            slot.held_by_user_id = None
+            slot.status = "released"
+
+            self.audit.append(
+                occurred_at=now,
+                actor_ref="system:servicenow",
+                action="slot.released",
+                entity_type="slot",
+                entity_id=slot.id,
+                metadata={"day_of_week": slot.day_of_week, "block_code": slot.block_code},
+            )
+            return self._create_offer_locked(slot, now, cascade_depth)
+
+    def _create_offer_locked(self, slot: SlotRec, now: datetime, cascade_depth: int) -> dict[str, Any]:
+        if cascade_depth > 3:
+            slot.status = "open"
+            slot.held_by_user_id = None
+            return {"created": False, "reason": "cascade_exhausted"}
+
+        already_offered_uids = {o.user_id for o in self.offers.values() if o.slot_id == slot.id}
+        pending_offer_uids = {o.user_id for o in self.offers.values() if o.status == "pending"}
+
+        eligible: list[WaitlistEntryRec] = []
+        for wl in self.waitlist.values():
+            if wl.status != "waiting":
+                continue
+            if wl.user_id in already_offered_uids or wl.user_id in pending_offer_uids:
+                continue
+            if not self.availability.get(wl.user_id, {}).get((slot.day_of_week, slot.block_code), False):
+                continue
+            eligible.append(wl)
+
+        if not eligible:
+            slot.status = "open"
+            slot.held_by_user_id = None
+            return {"created": False, "reason": "no_matching_student"}
+
+        eligible.sort(key=lambda w: (w.tier, w.joined_at))
+        chosen = eligible[0]
+
+        offer_id = str(uuid.uuid4())
+        ttl = self.clock.offer_ttl_seconds()
+        offer = OfferRec(
+            id=offer_id,
+            slot_id=slot.id,
+            user_id=chosen.user_id,
+            waitlist_entry_id=chosen.id,
+            cascade_depth=cascade_depth,
+            status="pending",
+            offered_at=now,
+            expires_at=now + timedelta(seconds=ttl),
+        )
+        self.offers[offer_id] = offer
+        slot.status = "held"
+        slot.held_by_user_id = chosen.user_id
+        chosen.status = "offered"
+
+        self._add_notification(
+            chosen.user_id,
+            "slot_offer",
+            "An earlier session slot opened up",
+            "You have a temporary hold on an open slot matching your availability.",
+        )
+        self.audit.append(
+            occurred_at=now,
+            actor_ref="system:scheduler",
+            action="offer.created",
+            entity_type="offer",
+            entity_id=offer.id,
+            metadata={"slot_id": slot.id, "cascade_depth": cascade_depth, "tier": chosen.tier},
+        )
+        return {
+            "created": True,
+            "offer_id": offer.id,
+            "slot_id": slot.id,
+            "user_id": chosen.user_id,
+            "student_ref": self.users[chosen.user_id].student_ref,
+            "cascade_depth": cascade_depth,
+            "expires_at": offer.expires_at.isoformat(),
+        }
+
+    def accept_offer(self, user_id: str, offer_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            offer = self.offers.get(offer_id)
+            if not offer or offer.user_id != user_id:
+                raise KeyError("offer_not_found")
+            if offer.status != "pending" or offer.expires_at <= now:
+                if offer.status == "pending" and offer.expires_at <= now:
+                    offer.status = "expired"
+                    offer.responded_at = now
+                return {"ok": False, "error": "offer_expired"}
+
+            # Unique partial constraint check: ensure no other accepted offer exists for slot
+            for other in self.offers.values():
+                if other.slot_id == offer.slot_id and other.status == "accepted":
+                    return {"ok": False, "error": "offer_expired"}
+
+            offer.status = "accepted"
+            offer.responded_at = now
+            slot = self.slots[offer.slot_id]
+            slot.status = "booked"
+            slot.held_by_user_id = None
+            slot.booked_by_user_id = user_id
+
+            wl = self.waitlist[user_id]
+            wl.status = "booked"
+
+            # Create T-48h brief immediately if within 48h, else scheduler creates at T-48h
+            if slot.starts_at - timedelta(seconds=self.clock.brief_lead_seconds()) <= now:
+                self._ensure_brief_for_slot_locked(user_id, slot, now)
+
+            self._add_notification(
+                user_id,
+                "slot_booked",
+                "Session confirmed",
+                f"Your session with {slot.counsellor_label} is confirmed.",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="offer.accepted",
+                entity_type="offer",
+                entity_id=offer.id,
+                metadata={"slot_id": slot.id},
+            )
+            return {"ok": True, "offer_id": offer.id, "slot_id": slot.id}
+
+    def decline_or_expire_offer(self, offer_id: str, action: str, actor_user_id: str | None = None) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            offer = self.offers.get(offer_id)
+            if not offer:
+                raise KeyError("offer_not_found")
+            if actor_user_id is not None and offer.user_id != actor_user_id:
+                raise KeyError("offer_not_found")
+            if offer.status != "pending":
+                return {"ok": False, "error": "offer_not_pending"}
+
+            offer.status = action
+            offer.responded_at = now
+            wl = self.waitlist.get(offer.user_id)
+            if wl and wl.status == "offered":
+                wl.status = "waiting"
+
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[offer.user_id].student_ref if actor_user_id else "system:scheduler",
+                action=f"offer.{action}",
+                entity_type="offer",
+                entity_id=offer.id,
+                metadata={"slot_id": offer.slot_id, "cascade_depth": offer.cascade_depth},
+            )
+            slot = self.slots[offer.slot_id]
+            cascade = self._create_offer_locked(slot, now, offer.cascade_depth + 1)
+            return {"ok": True, "action": action, "cascade": cascade}
+
+    def _ensure_brief_for_slot_locked(self, user_id: str, slot: SlotRec, now: datetime) -> BriefRec:
+        for b in self.briefs.values():
+            if b.user_id == user_id and b.slot_id == slot.id:
+                return b
+        recent_moods = [c.mood for c in self.checkins if c.user_id == user_id]
+        latest_mood = recent_moods[-1] if recent_moods else "steady"
+        draft = (
+            f"Pre-session note for {self.users[user_id].display_name}: "
+            f"recent check-in felt '{latest_mood}'. Ready for an initial listening conversation."
+        )[:500]
+        brief = BriefRec(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            slot_id=slot.id,
+            draft_text=draft,
+            created_at=now,
+        )
+        self.briefs[brief.id] = brief
+        self._add_notification(
+            user_id,
+            "brief_ready",
+            "Review your pre-session brief",
+            "You can edit, approve, or withhold this note before it is shared with your counsellor.",
+        )
+        self.audit.append(
+            occurred_at=now,
+            actor_ref="system:scheduler",
+            action="brief.drafted",
+            entity_type="brief",
+            entity_id=brief.id,
+            metadata={"slot_id": slot.id},
+        )
+        return brief
+
+    async def update_brief(self, user_id: str, brief_id: str, draft_text: str) -> dict[str, Any]:
+        now = self.clock.now()
+        safety = evaluate_safety(draft_text)
+        if safety.triggered:
+            await self._trigger_critical_safety_alert(
+                user_id=user_id, source="brief_edit", entity_id=brief_id, now=now
+            )
+            with self._lock:
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="safety.triggered",
+                    entity_type="brief",
+                    entity_id=brief_id,
+                    metadata={"source": "brief_edit", "p1_alert_created": True},
+                )
+            return {"safety_triggered": True, "urgent_helplines": URGENT_HELPLINES}
+
+        with self._lock:
+            brief = self.briefs.get(brief_id)
+            if not brief or brief.user_id != user_id:
+                raise KeyError("brief_not_found")
+            if brief.approved_at is not None:
+                raise ValueError("approved_text_immutable")
+            brief.draft_text = draft_text.strip()[:500]
+            return {"safety_triggered": False, "brief": self._serialize_brief(brief)}
+
+    async def approve_brief(self, user_id: str, brief_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            brief = self.briefs.get(brief_id)
+            if not brief or brief.user_id != user_id:
+                raise KeyError("brief_not_found")
+            if brief.approved_at is not None:
+                raise ValueError("approved_text_immutable")
+            safety = evaluate_safety(brief.draft_text)
+            if safety.triggered:
+                return {"safety_triggered": True, "urgent_helplines": URGENT_HELPLINES}
+            brief.approved_text = brief.draft_text
+            brief.approved_at = now
+            brief.status = "approved"
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="brief.approved",
+                entity_type="brief",
+                entity_id=brief.id,
+                metadata={"slot_id": brief.slot_id},
+            )
+            slot_id = brief.slot_id
+            approved_text = brief.approved_text
+
+        await self.sn.deliver_approved_brief(
+            student_ref=self.users[user_id].student_ref,
+            slot_id=slot_id,
+            approved_text=approved_text,
+            now=now,
+        )
+        with self._lock:
+            brief.status = "sent"
+            brief.sent_at = now
+            return {"safety_triggered": False, "brief": self._serialize_brief(brief)}
+
+    def withhold_brief(self, user_id: str, brief_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            brief = self.briefs.get(brief_id)
+            if not brief or brief.user_id != user_id:
+                raise KeyError("brief_not_found")
+            if brief.approved_at is not None:
+                raise ValueError("approved_text_immutable")
+            brief.status = "withheld"
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="brief.withheld",
+                entity_type="brief",
+                entity_id=brief.id,
+                metadata={"slot_id": brief.slot_id},
+            )
+            return self._serialize_brief(brief)
+
+    def withdraw_waitlist(self, user_id: str, reason: str | None) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            wl = self.waitlist.get(user_id)
+            if wl:
+                wl.status = "withdrawn"
+                wl.withdrawn_at = now
+                wl.withdrawal_reason = reason
+            for o in self.offers.values():
+                if o.user_id == user_id and o.status == "pending":
+                    o.status = "declined"
+                    o.responded_at = now
+                    slot = self.slots[o.slot_id]
+                    self._create_offer_locked(slot, now, o.cascade_depth + 1)
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="waitlist.withdrawn",
+                entity_type="user",
+                entity_id=user_id,
+                metadata={"has_reason": bool(reason)},
+            )
+            return {"withdrawn": True, "withdrawn_at": now.isoformat()}
+
+    async def handle_declined_share(self, share_id: str, decline_reason: str) -> dict[str, Any]:
+        if not decline_reason.strip():
+            raise ValueError("decline_reason_mandatory")
+        now = self.clock.now()
+        with self._lock:
+            share = self.shares.get(share_id)
+            if not share:
+                raise KeyError("share_not_found")
+            share.status = "declined"
+            share.decline_reason = decline_reason.strip()[:280]
+            share.sla_due_at = add_working_days(now, 3)
+            share.last_dept_update_at = now
+            student_ref = self.users[share.user_id].student_ref
+            self._add_notification(
+                share.user_id,
+                "side_request_declined",
+                f"Update on your {share.recipient_code} request",
+                f"Reason noted: {share.decline_reason}",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref="system:servicenow",
+                action="share.declined",
+                entity_type="request_share",
+                entity_id=share.id,
+                metadata={"recipient_code": share.recipient_code},
+            )
+            approved_text = share.approved_text or share.draft_text
+            recipient_code = share.recipient_code
+            sn_number = share.sn_number
+            req_id = share.request_id
+            uid = share.user_id
+            sla_due = share.sla_due_at
+            serialized = self._serialize_share(share)
+
+        await self.sn.create_task(
+            trigger_key=f"dept_followup:{share_id}",
+            category="dept_followup",
+            priority="high",
+            student_ref=student_ref,
+            user_id=uid,
+            request_id=req_id,
+            share_id=share_id,
+            sn_record_number=sn_number,
+            title=f"Declined {recipient_code} request: {student_ref}",
+            approved_context=f"Approved office wording: {approved_text}. Office decline reason: {serialized['decline_reason']}",
+            sla_due_at=sla_due,
+            now=now,
+        )
+        return serialized
+
+    def get_adviser_queue(self, category: str | None = None) -> dict[str, Any]:
+        now = self.clock.now()
+        priority_rank = {"critical_p1": 0, "high": 1, "standard": 2}
+
+        def is_overdue(task: dict[str, Any]) -> bool:
+            if task.get("status") == "resolved" or not task.get("sla_due_at"):
+                return False
+            due_dt = datetime.fromisoformat(str(task["sla_due_at"]).replace("Z", "+00:00"))
+            return due_dt <= now
+
+        with self._lock:
+            all_tasks = sorted(
+                self.sn.tasks,
+                key=lambda t: (
+                    1 if t.get("status") == "resolved" else 0,
+                    priority_rank.get(str(t.get("priority", "standard")), 2),
+                    0 if is_overdue(t) else 1,
+                    str(t.get("created_at", "")),
+                ),
+            )
+
+            def matches(task: dict[str, Any]) -> bool:
+                if not category or category == "all":
+                    return True
+                if category == "all_open":
+                    return task.get("status") != "resolved"
+                if category == "critical_alerts":
+                    return task.get("category") == "critical_alert" and task.get("status") != "resolved"
+                if category == "awaiting_waitlist":
+                    return task.get("category") == "waitlist_review" and task.get("status") != "resolved"
+                if category == "worse_checkins":
+                    return task.get("category") == "worse_checkin" and task.get("status") != "resolved"
+                if category == "dept_followups":
+                    return task.get("category") == "dept_followup" and task.get("status") != "resolved"
+                return task.get("category") == category
+
+            enriched_tasks: list[dict[str, Any]] = []
+            for t in all_tasks:
+                if not matches(t):
+                    continue
+                user = self.users.get(t["user_id"]) if t.get("user_id") else self.users_by_ref.get(t["student_ref"])
+                wl = self.waitlist.get(user.id) if user else None
+                enriched_tasks.append(
+                    {
+                        **t,
+                        "is_overdue": is_overdue(t),
+                        "waitlist_status": wl.status if wl else "not_joined",
+                        "last_checkin_mood": wl.last_checkin_mood if wl else None,
+                    }
+                )
+
+            open_tasks = [t for t in all_tasks if t.get("status") != "resolved"]
+            counts = {
+                "all_open": len(open_tasks),
+                "critical_alerts": sum(1 for t in open_tasks if t.get("category") == "critical_alert"),
+                "awaiting_waitlist": sum(1 for t in open_tasks if t.get("category") == "waitlist_review"),
+                "worse_checkins": sum(1 for t in open_tasks if t.get("category") == "worse_checkin"),
+                "dept_followups": sum(1 for t in open_tasks if t.get("category") == "dept_followup"),
+                "overdue": sum(1 for t in open_tasks if is_overdue(t)),
+            }
+
+            review_requests: list[dict[str, Any]] = []
+            for r in self.requests.values():
+                if r.safety_flagged:
+                    continue
+                user = self.users.get(r.user_id)
+                wl = self.waitlist.get(r.user_id)
+                shares = [self.shares[sid] for sid in r.share_ids if sid in self.shares]
+                wb = next(
+                    (
+                        s
+                        for s in shares
+                        if s.recipient_code == "wellbeing"
+                        and s.status in ("approved", "sent", "clarification_requested")
+                    ),
+                    None,
+                )
+                if not wb:
+                    continue
+                review_requests.append(
+                    {
+                        "request_id": r.id,
+                        "student_ref": user.student_ref if user else "",
+                        "display_name": user.display_name if user else "",
+                        "is_minor": user.is_minor if user else False,
+                        "status": r.status,
+                        "waitlist_status": wl.status if wl else "not_joined",
+                        "priority": wl.adviser_priority if wl else "standard",
+                        "last_checkin_mood": wl.last_checkin_mood if wl else None,
+                        "submitted_at": r.created_at.isoformat(),
+                        "approved_summary": wb.approved_text or "",
+                        "sn_number": wb.sn_number,
+                    }
+                )
+
+            return {
+                "now_utc": now.isoformat(),
+                "counts": counts,
+                "tasks": enriched_tasks,
+                "requests": review_requests,
+            }
+
+    def get_adviser_request_detail(self, request_id: str) -> dict[str, Any]:
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            user = self.users[req.user_id]
+            wl = self.waitlist.get(req.user_id)
+            all_shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
+            visible_shares = [
+                {
+                    "id": s.id,
+                    "recipient_code": s.recipient_code,
+                    "category": s.category,
+                    "approved_text": s.approved_text,
+                    "status": s.status,
+                    "sn_number": s.sn_number,
+                    "decline_reason": s.decline_reason,
+                    "clarification_note": s.clarification_note,
+                    "approved_at": s.approved_at.isoformat() if s.approved_at else None,
+                    "escalated_at": s.escalated_at.isoformat() if s.escalated_at else None,
+                }
+                for s in all_shares
+                if s.status != "withheld" and (s.approved_text is not None or s.status == "signposted")
+            ]
+            withheld_count = sum(1 for s in all_shares if s.status == "withheld")
+            linked_tasks = [
+                t
+                for t in self.sn.tasks
+                if t.get("request_id") == req.id or (t.get("user_id") == user.id and t.get("status") != "resolved")
+            ]
+            return {
+                "request_id": req.id,
+                "status": req.status,
+                "safety_flagged": req.safety_flagged,
+                "submitted_at": req.created_at.isoformat(),
+                "student": {
+                    "student_ref": user.student_ref,
+                    "display_name": user.display_name,
+                    "is_minor": user.is_minor,
+                },
+                "waitlist": (
+                    {
+                        "id": wl.id,
+                        "status": wl.status,
+                        "adviser_priority": wl.adviser_priority,
+                        "worse_flag": wl.worse_flag,
+                        "last_checkin_mood": wl.last_checkin_mood,
+                        "last_checkin_at": wl.last_checkin_at.isoformat() if wl.last_checkin_at else None,
+                        "adviser_approved_at": wl.adviser_approved_at.isoformat() if wl.adviser_approved_at else None,
+                    }
+                    if wl
+                    else None
+                ),
+                "consent_summary": {
+                    "approved_recipients": [
+                        s["recipient_code"] for s in visible_shares if s["recipient_code"] != "other"
+                    ],
+                    "withheld_count": withheld_count,
+                },
+                "approved_shares": visible_shares,
+                "tasks": linked_tasks,
+            }
+
+    async def approve_waitlist_by_adviser(
+        self,
+        adviser_ref: str,
+        request_id: str,
+        *,
+        priority: str | None = None,
+        internal_notes: str | None = None,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            if req.safety_flagged:
+                raise ValueError("urgent_request_requires_safety_protocol")
+            shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
+            wb_share = next((s for s in shares if s.recipient_code == "wellbeing"), None)
+            if not wb_share or not wb_share.approved_text or wb_share.status == "withheld":
+                raise ValueError("wellbeing_share_not_approved")
+
+            wl = self.waitlist.get(req.user_id)
+            if not wl:
+                wl = WaitlistEntryRec(
+                    id=str(uuid.uuid4()),
+                    user_id=req.user_id,
+                    joined_at=now,
+                    status="waiting",
+                    adviser_priority="high" if priority == "high" else "standard",
+                    adviser_approved_at=now,
+                    adviser_approved_by=adviser_ref,
+                    last_checkin_at=now,
+                    next_checkin_due_at=now + timedelta(seconds=self.clock.checkin_interval_seconds()),
+                )
+                self.waitlist[req.user_id] = wl
+            else:
+                if wl.status in ("awaiting_approval", "withdrawn"):
+                    wl.status = "waiting"
+                wl.adviser_approved_at = now
+                wl.adviser_approved_by = adviser_ref
+                if priority in ("standard", "high"):
+                    wl.adviser_priority = priority
+                if wl.next_checkin_due_at is None:
+                    wl.last_checkin_at = now
+                    wl.next_checkin_due_at = now + timedelta(seconds=self.clock.checkin_interval_seconds())
+
+            review_task = next(
+                (
+                    t
+                    for t in self.sn.tasks
+                    if t.get("trigger_key") == f"waitlist_review:{req.id}"
+                    or (t.get("request_id") == req.id and t.get("category") == "waitlist_review")
+                ),
+                None,
+            )
+            if review_task:
+                self.sn.update_task(
+                    review_task["task_id"],
+                    now=now,
+                    status="resolved",
+                    priority="high" if wl.adviser_priority == "high" else "standard",
+                    internal_notes=internal_notes if internal_notes is not None else review_task.get("internal_notes", ""),
+                    assigned_adviser_ref=adviser_ref,
+                )
+
+            self._add_notification(
+                req.user_id,
+                "waitlist_joined",
+                "You are on the counselling waiting list",
+                "A wellbeing adviser reviewed your request and added you to the counselling waiting list.",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.waitlist_approved",
+                entity_type="waitlist_entry",
+                entity_id=wl.id,
+                metadata={
+                    "request_id": req.id,
+                    "priority": wl.adviser_priority,
+                    "has_note": bool(internal_notes and internal_notes.strip()),
+                },
+            )
+            wb_sys_id = wb_share.sn_sys_id
+            wl_status = wl.status
+            wl_priority = wl.adviser_priority
+
+        await self.sn.update_request_record(
+            wb_sys_id,
+            state="approved",
+            waitlist_status=wl_status,
+            priority=wl_priority,
+            internal_adviser_note=internal_notes,
+        )
+        return {
+            "approved": True,
+            "request_id": req.id,
+            "waitlist_status": wl_status,
+            "adviser_priority": wl_priority,
+            "task": review_task,
+        }
+
+    async def set_priority_by_adviser(
+        self,
+        adviser_ref: str,
+        request_id: str,
+        priority: str,
+        internal_notes: str | None = None,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            wl = self.waitlist.get(req.user_id)
+            if not wl:
+                raise KeyError("waitlist_entry_not_found")
+            wl.adviser_priority = "high" if priority == "high" else "standard"
+            wb_share = next(
+                (
+                    self.shares[sid]
+                    for sid in req.share_ids
+                    if sid in self.shares and self.shares[sid].recipient_code == "wellbeing"
+                ),
+                None,
+            )
+            for t in self.sn.tasks:
+                if t.get("request_id") == req.id and t.get("status") != "resolved":
+                    self.sn.update_task(
+                        t["task_id"],
+                        now=now,
+                        priority=wl.adviser_priority,
+                        internal_notes=internal_notes if internal_notes is not None else t.get("internal_notes", ""),
+                        assigned_adviser_ref=adviser_ref,
+                    )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.priority_updated",
+                entity_type="waitlist_entry",
+                entity_id=wl.id,
+                metadata={"request_id": req.id, "priority": wl.adviser_priority},
+            )
+            wb_sys_id = wb_share.sn_sys_id if wb_share else None
+            wl_status = wl.status
+            wl_prio = wl.adviser_priority
+
+        await self.sn.update_request_record(
+            wb_sys_id, priority=wl_prio, internal_adviser_note=internal_notes
+        )
+        return {
+            "request_id": request_id,
+            "adviser_priority": wl_prio,
+            "waitlist_status": wl_status,
+        }
+
+    async def request_clarification_by_adviser(
+        self,
+        adviser_ref: str,
+        request_id: str,
+        clarification_note: str,
+        internal_notes: str | None = None,
+    ) -> dict[str, Any]:
+        trimmed = clarification_note.strip()
+        if len(trimmed) < 5 or len(trimmed) > 280:
+            raise ValueError("clarification_note_5_to_280")
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
+            wb_share = next(
+                (s for s in shares if s.recipient_code == "wellbeing" and s.status != "withheld"),
+                None,
+            )
+            if not wb_share:
+                raise ValueError("wellbeing_share_not_available")
+
+            wb_share.status = "clarification_requested"
+            wb_share.clarification_note = trimmed
+            wb_share.clarification_requested_at = now
+            req.status = "clarification_requested"
+            req.updated_at = now
+
+            review_task = next(
+                (
+                    t
+                    for t in self.sn.tasks
+                    if t.get("trigger_key") == f"waitlist_review:{req.id}"
+                    or (t.get("request_id") == req.id and t.get("category") == "waitlist_review")
+                ),
+                None,
+            )
+            if review_task:
+                self.sn.update_task(
+                    review_task["task_id"],
+                    now=now,
+                    status="awaiting_clarification",
+                    internal_notes=internal_notes if internal_notes is not None else review_task.get("internal_notes", ""),
+                    assigned_adviser_ref=adviser_ref,
+                )
+
+            self._add_notification(
+                req.user_id,
+                "clarification_requested",
+                "Adviser asked for a brief clarification",
+                f"Please review and update your wellbeing share wording: {trimmed}",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.clarification_requested",
+                entity_type="request",
+                entity_id=req.id,
+                metadata={"share_id": wb_share.id},
+            )
+            wb_sys_id = wb_share.sn_sys_id
+            serialized_share = self._serialize_share(wb_share)
+
+        await self.sn.update_request_record(
+            wb_sys_id,
+            state="clarification_requested",
+            clarification_note=trimmed,
+            internal_adviser_note=internal_notes,
+        )
+        return {
+            "request_id": request_id,
+            "status": "clarification_requested",
+            "share": serialized_share,
+            "task": review_task,
+        }
+
+    async def update_adviser_task(
+        self,
+        adviser_ref: str,
+        task_id: str,
+        *,
+        status: str | None = None,
+        priority: str | None = None,
+        internal_notes: str | None = None,
+        department_action: str | None = None,
+        target_department: str | None = None,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            existing = next((t for t in self.sn.tasks if t["task_id"] == task_id), None)
+            if not existing:
+                raise KeyError("task_not_found")
+            next_notes = (
+                internal_notes.strip()
+                if internal_notes is not None
+                else str(existing.get("internal_notes", ""))
+            )
+            if (
+                status == "resolved"
+                and existing.get("category") in ("critical_alert", "worse_checkin")
+                and len(next_notes) < 5
+            ):
+                raise ValueError("follow_up_note_required_to_resolve")
+
+            updated = self.sn.update_task(
+                task_id,
+                now=now,
+                status=status,
+                priority=priority,
+                internal_notes=next_notes,
+                assigned_adviser_ref=adviser_ref,
+            )
+            if not updated:
+                raise KeyError("task_not_found")
+
+            if existing.get("category") == "dept_followup" and existing.get("share_id"):
+                share = self.shares.get(str(existing["share_id"]))
+                if share:
+                    share.last_dept_update_at = now
+                    if department_action == "reassign" and target_department:
+                        self._add_notification(
+                            share.user_id,
+                            "side_request_followup",
+                            f"Adviser update on your {share.recipient_code} request",
+                            f"A wellbeing adviser coordinated follow-up with {target_department}.",
+                        )
+                    elif status == "resolved":
+                        self._add_notification(
+                            share.user_id,
+                            "side_request_followup",
+                            f"Adviser followed up on your {share.recipient_code} request",
+                            "An adviser completed follow-up on your practical office request.",
+                        )
+
+            if existing.get("category") == "critical_alert" and status == "in_progress":
+                action_name = "adviser.critical_alert_acknowledged"
+            elif status == "resolved":
+                action_name = "adviser.task_resolved"
+            else:
+                action_name = "adviser.task_updated"
+
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action=action_name,
+                entity_type="adviser_task",
+                entity_id=updated["task_id"],
+                metadata={
+                    "category": updated["category"],
+                    "status": updated["status"],
+                    "priority": updated["priority"],
+                    "has_note": bool(next_notes),
+                },
+            )
+            return updated
+
+    def _serialize_share(self, s: ShareRec) -> dict[str, Any]:
+        return {
+            "id": s.id,
+            "request_id": s.request_id,
+            "recipient_code": s.recipient_code,
+            "category": s.category,
+            "draft_text": s.draft_text,
+            "approved_text": s.approved_text,
+            "status": s.status,
+            "send_to_servicenow": s.send_to_servicenow,
+            "sn_number": s.sn_number,
+            "decline_reason": s.decline_reason,
+            "clarification_note": s.clarification_note,
+            "approved_at": s.approved_at.isoformat() if s.approved_at else None,
+            "escalated_at": s.escalated_at.isoformat() if s.escalated_at else None,
+        }
+
+    def _serialize_brief(self, b: BriefRec) -> dict[str, Any]:
+        slot = self.slots.get(b.slot_id)
+        return {
+            "id": b.id,
+            "slot_id": b.slot_id,
+            "counsellor_label": slot.counsellor_label if slot else "",
+            "starts_at": slot.starts_at.isoformat() if slot else None,
+            "draft_text": b.draft_text,
+            "approved_text": b.approved_text,
+            "status": b.status,
+            "approved_at": b.approved_at.isoformat() if b.approved_at else None,
+            "sent_at": b.sent_at.isoformat() if b.sent_at else None,
+        }

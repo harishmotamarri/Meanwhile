@@ -1,0 +1,6 @@
+{
+  "name": "Meanwhile",
+  "description": "A waiting list that waits with you — calm, consent-first student triage, routing, check-ins, and slot rescue.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class MockLoginRequest(BaseModel):
+    student_ref: str = Field(default="STU-AISHA", min_length=3, max_length=40)
+
+
+class CreateRequestInput(BaseModel):
+    raw_text: str = Field(min_length=20, max_length=2000)
+
+
+class ShareApprovalDecision(BaseModel):
+    share_id: str
+    decision: Literal["approve", "withhold"]
+    edited_text: str | None = Field(default=None, max_length=500)
+
+
+class ApprovalRequestInput(BaseModel):
+    decisions: list[ShareApprovalDecision] = Field(min_length=1, max_length=6)
+
+
+class AvailabilitySlotInput(BaseModel):
+    day_of_week: int = Field(ge=1, le=5)
+    block_code: Literal["morning", "midday", "afternoon"]
+    available: bool
+
+
+class AvailabilityUpdateInput(BaseModel):
+    blocks: list[AvailabilitySlotInput] = Field(min_length=1, max_length=15)
+
+
+class CheckinInput(BaseModel):
+    mood: Literal["same", "better", "worse"]
+    note_text: str | None = Field(default=None, max_length=280)
+
+
+class BriefUpdateInput(BaseModel):
+    draft_text: str = Field(min_length=5, max_length=500)
+
+
+class WithdrawInput(BaseModel):
+    reason: str | None = Field(default=None, max_length=280)
+
+
+class ClockAdvanceInput(BaseModel):
+    preset: Literal["+1h", "+1d", "+7d"] | None = None
+    seconds: int | None = Field(default=None, ge=1, le=31536000)
+
+
+class DemoConfigInput(BaseModel):
+    sn_mode: Literal["mock", "live"] | None = None
+    groq_mode: Literal["mock", "live"] | None = None
+    timer_profile: Literal["demo", "standard"] | None = None
+
+
+class AdviserDeclineShareInput(BaseModel):
+    share_id: str
+    decline_reason: str = Field(min_length=5, max_length=280)
+
+
+class AdviserApproveWaitlistInput(BaseModel):
+    request_id: str | None = None
+    priority: Literal["standard", "high"] | None = None
+    internal_notes: str | None = Field(default=None, max_length=1000)
+
+
+class AdviserPriorityInput(BaseModel):
+    priority: Literal["standard", "high"]
+    internal_notes: str | None = Field(default=None, max_length=1000)
+
+
+class AdviserClarificationInput(BaseModel):
+    request_id: str | None = None
+    clarification_note: str = Field(min_length=5, max_length=280)
+    internal_notes: str | None = Field(default=None, max_length=1000)
+
+
+class AdviserTaskUpdateInput(BaseModel):
+    task_id: str | None = None
+    status: Literal["open", "in_progress", "awaiting_clarification", "resolved"] | None = None
+    priority: Literal["critical_p1", "high", "standard"] | None = None
+    internal_notes: str | None = Field(default=None, max_length=1000)
+    department_action: Literal["reassign", "resolved"] | None = None
+    target_department: str | None = Field(default=None, max_length=80)
