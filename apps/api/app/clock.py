@@ -79,3 +79,46 @@ def add_working_days(dt_utc: datetime, working_days: int) -> datetime:
         if current.isoweekday() <= 5:
             remaining -= 1
     return current.astimezone(UTC)
+
+
+def _advance_to_working_window(ist_dt: datetime) -> datetime:
+    """Move an IST datetime forward to the next active Mon-Fri 09:00-18:00 instant."""
+    current = ist_dt
+    while True:
+        if current.isoweekday() > 5:
+            next_day = (current + timedelta(days=1)).replace(
+                hour=9, minute=0, second=0, microsecond=0
+            )
+            current = next_day
+            continue
+        day_start = current.replace(hour=9, minute=0, second=0, microsecond=0)
+        day_end = current.replace(hour=18, minute=0, second=0, microsecond=0)
+        if current < day_start:
+            return day_start
+        if current >= day_end:
+            current = (current + timedelta(days=1)).replace(
+                hour=9, minute=0, second=0, microsecond=0
+            )
+            continue
+        return current
+
+
+def add_working_hours(dt_utc: datetime, working_hours: float) -> datetime:
+    """Advance dt_utc by N working hours within Mon-Fri 09:00-18:00 Asia/Kolkata."""
+    if working_hours < 0:
+        raise ValueError("Cannot rewind working hours")
+    remaining_seconds = int(round(working_hours * 3600))
+    current = _advance_to_working_window(dt_utc.astimezone(IST))
+    while remaining_seconds > 0:
+        current = _advance_to_working_window(current)
+        day_end = current.replace(hour=18, minute=0, second=0, microsecond=0)
+        available_seconds = int((day_end - current).total_seconds())
+        if remaining_seconds <= available_seconds:
+            current = current + timedelta(seconds=remaining_seconds)
+            remaining_seconds = 0
+        else:
+            remaining_seconds -= available_seconds
+            current = (current + timedelta(days=1)).replace(
+                hour=9, minute=0, second=0, microsecond=0
+            )
+    return current.astimezone(UTC)

@@ -34,6 +34,28 @@ class Settings:
     sn_pass: str
     sn_poll_seconds: int
     allowed_origins: list[str]
+    repository: str = "memory"
+    database_url: str = ""
+    ai_insights_enabled: bool = False
+    retention_months: int = 12
+    min_lead_minutes: int = 60
+    notice_version: str = "2026-12-v1"
+
+
+def validate_runtime_settings(cfg: Settings) -> None:
+    """Enforce production startup guards so insecure demo settings fail closed."""
+    if cfg.app_env.lower() not in ("prod", "production"):
+        return
+    if cfg.mock_auth:
+        raise ValueError("Production startup refused: MOCK_AUTH must be false")
+    if cfg.demo_mode:
+        raise ValueError("Production startup refused: DEMO_MODE must be false")
+    if len(cfg.jwt_secret.strip()) < 32:
+        raise ValueError("Production startup refused: JWT_SECRET must be at least 32 characters")
+    if cfg.repository == "postgres" and not cfg.database_url.strip():
+        raise ValueError(
+            "Production startup refused: DATABASE_URL required for postgres repository"
+        )
 
 
 def load_settings() -> Settings:
@@ -41,6 +63,9 @@ def load_settings() -> Settings:
     groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
     configured_groq_mode = os.getenv("GROQ_MODE", "").strip().lower()
     groq_mode = configured_groq_mode or ("live" if groq_api_key else "mock")
+    repository = os.getenv("REPOSITORY", "memory").strip().lower() or "memory"
+    if repository not in ("memory", "postgres"):
+        repository = "memory"
     return Settings(
         app_env=os.getenv("APP_ENV", "development"),
         timezone=os.getenv("TIMEZONE", "Asia/Kolkata"),
@@ -60,4 +85,10 @@ def load_settings() -> Settings:
         sn_pass=os.getenv("SN_PASS", ""),
         sn_poll_seconds=int(os.getenv("SN_POLL_SECONDS", "10")),
         allowed_origins=[o.strip() for o in raw_origins.split(",") if o.strip()],
+        repository=repository,
+        database_url=os.getenv("DATABASE_URL", "").strip(),
+        ai_insights_enabled=os.getenv("AI_INSIGHTS_ENABLED", "false").lower() == "true",
+        retention_months=int(os.getenv("RETENTION_MONTHS", "12")),
+        min_lead_minutes=int(os.getenv("MIN_LEAD_MINUTES", "60")),
+        notice_version=os.getenv("NOTICE_VERSION", "2026-12-v1"),
     )

@@ -78,7 +78,7 @@ class MeanwhileBackendTests(unittest.TestCase):
             )
         )
         self.assertFalse(res["safety_triggered"])
-        self.assertEqual(res["intelligence"]["riskAssessment"]["priority"], "standard")
+        self.assertNotIn("riskAssessment", res["intelligence"])
         self.assertFalse(any(n.user_id == self.adviser.id for n in self.store.notifications))
         shares = res["shares"]
         other_shares = [s for s in shares if s["recipient_code"] == "other"]
@@ -111,6 +111,7 @@ class MeanwhileBackendTests(unittest.TestCase):
 
         # Adviser detail hides withheld academic share
         detail = self.store.get_adviser_request_detail(res["request_id"])
+        self.assertEqual(detail["risk_assessment"]["priority"], "standard")
         self.assertEqual(detail["consent_summary"]["withheld_count"], 1)
         self.assertFalse(any(s["recipient_code"] == "academic" for s in detail["approved_shares"]))
         self.assertTrue(detail["smart_actions"]["join_waitlist"]["available"])
