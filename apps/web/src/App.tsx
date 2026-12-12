@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { SlotOfferModal } from './components/SlotOfferModal';
+import { KineticGrid } from './components/ui/kinetic-grid';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { usePolling } from './hooks/usePolling';
 import { ApiError, api, setAuthToken } from './lib/api';
@@ -71,6 +72,8 @@ export default function App() {
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
 
   const isAdviser = user?.role === 'adviser';
+  const showPreLoginBackground =
+    !user && (route === '/' || route === '/support' || route === '/urgent');
 
   const navigate = useCallback((next: AppRoute) => {
     setErrorMsg(null);
@@ -277,7 +280,10 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9f8] text-[#132620]">
+    <div
+      className="relative isolate flex min-h-dvh flex-col bg-[#f8f9f8] text-[#132620]"
+    >
+      {showPreLoginBackground && <KineticGrid className="blur-[1px] opacity-70" />}
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#1a6354] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
@@ -293,7 +299,10 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+      <main
+        id="main-content"
+        className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 sm:py-4"
+      >
         {route === '/urgent' ? (
           <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
         ) : import.meta.env.DEV && route === '/demo' ? (

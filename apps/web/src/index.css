@@ -15,6 +15,7 @@
   }
 
   html {
+    font-size: 112.5%;
     font-family:
       'DM Sans',
       system-ui,
@@ -30,11 +31,14 @@
   h3,
   h4 {
     font-family:
-      'Plus Jakarta Sans',
-      system-ui,
-      -apple-system,
-      sans-serif;
+      'Fraunces',
+      Georgia,
+      serif;
     text-wrap: balance;
+  }
+
+  .font-display {
+    font-family: 'Fraunces', Georgia, serif;
   }
 
   button,

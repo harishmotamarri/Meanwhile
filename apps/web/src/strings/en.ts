@@ -32,8 +32,6 @@ export const STRINGS = {
     signingIn: 'Signing in...',
     heroSummary:
       'While you wait for a counselling session, Meanwhile checks in weekly, keeps practical department requests separate from wellbeing notes, and offers open earlier slots that match your schedule.',
-    adviserHint:
-      'Staff view with role x_mw.adviser: review student-approved requests, waiting list approvals, worse check-ins, urgent P1 alerts, and office follow-ups.',
     demoOperatorHint: 'Testing virtual time, slot rescue, or ServiceNow sync simulation?',
     openDemoButton: 'Open Demo console',
   },
@@ -268,7 +266,7 @@ export const STRINGS = {
       'If you feel unsafe or in immediate distress, please reach out to a live responder now. These contacts work anytime without waiting.',
     callPrefix: 'Call / Contact:',
     returnButton: 'Return to Meanwhile',
-    offlineReadyNote: 'Loaded directly from device resources with zero network wait.',
+    
   },
   withdraw: {
     heading: 'Leave the waiting list',

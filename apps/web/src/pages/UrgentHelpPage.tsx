@@ -29,7 +29,7 @@ export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
           {BUNDLED_URGENT_HELPLINES.map((line) => (
             <li
               key={line.id}
-              className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-3 rounded-lg px-3 py-4 transition-colors duration-150 hover:bg-[#f8f9f8] sm:flex-row sm:items-center"
             >
               <div>
                 <h2 className="text-base font-semibold text-[#132620]">{line.name}</h2>
@@ -39,7 +39,7 @@ export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
               </div>
               <a
                 href={`tel:${line.number.split('/')[0].trim()}`}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#991b1b] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#7f1d1d] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#991b1b]"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#991b1b] px-4 py-2 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#7f1d1d] hover:shadow-md motion-safe:hover:-translate-y-0.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#991b1b]"
               >
                 <PhoneCall className="h-4 w-4" aria-hidden="true" />
                 <span className="font-mono-num">{line.number}</span>
@@ -52,7 +52,7 @@ export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
           <button
             type="button"
             onClick={onReturn}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-medium text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-medium text-[#132620] transition-all duration-150 hover:bg-[#f3f5f4] hover:shadow-sm motion-safe:hover:-translate-y-0.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>{STRINGS.urgent.returnButton}</span>
