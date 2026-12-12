@@ -4,7 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 
@@ -29,7 +29,7 @@ def create_hs256_jwt(
     expiry_minutes: int = 60,
 ) -> str:
     header = {"alg": "HS256", "typ": "JWT"}
-    exp_dt = issued_at.astimezone(timezone.utc) + timedelta(minutes=expiry_minutes)
+    exp_dt = issued_at.astimezone(UTC) + timedelta(minutes=expiry_minutes)
     payload: dict[str, Any] = {
         "sub": subject,
         "student_ref": student_ref,
@@ -57,6 +57,6 @@ def verify_hs256_jwt(token: str, secret: str, now_utc: datetime) -> dict[str, An
     if not hmac.compare_digest(expected_sig, actual_sig):
         raise ValueError("Invalid token signature")
     payload = json.loads(_b64url_decode(p_b64).decode("utf-8"))
-    if int(payload.get("exp", 0)) <= int(now_utc.astimezone(timezone.utc).timestamp()):
+    if int(payload.get("exp", 0)) <= int(now_utc.astimezone(UTC).timestamp()):
         raise ValueError("Token expired")
     return payload

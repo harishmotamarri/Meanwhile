@@ -13,5 +13,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+*.egg-info/
 .vercel
 Meanwhile_Backend_Implementation_Plan_final.md

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 # Fields strictly banned from audit_log metadata to uphold DPDP minimization
@@ -96,7 +96,7 @@ class AppendOnlyAuditChain:
     ) -> AuditEntry:
         seq = len(self._entries) + 1
         prev_hash = self._entries[-1].row_hash if self._entries else "GENESIS"
-        occurred_iso = occurred_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        occurred_iso = occurred_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         safe_meta = sanitize_audit_metadata(metadata)
         row_hash = compute_row_hash(
             prev_hash=prev_hash,

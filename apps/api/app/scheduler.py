@@ -37,7 +37,10 @@ async def run_scheduler_tick(store: MeanwhileStore) -> dict[str, Any]:
                 continue
             if wl.next_checkin_due_at and wl.next_checkin_due_at <= now:
                 # Only send one due notification per cycle window
-                if not wl.last_checkin_at or wl.last_checkin_at < wl.next_checkin_due_at - timedelta(days=1):
+                if (
+                    not wl.last_checkin_at
+                    or wl.last_checkin_at < wl.next_checkin_due_at - timedelta(days=1)
+                ):
                     already_due = any(
                         n.user_id == wl.user_id
                         and n.kind == "checkin_due"
@@ -55,7 +58,9 @@ async def run_scheduler_tick(store: MeanwhileStore) -> dict[str, Any]:
 
                 if (
                     wl.reminder_sent_at is None
-                    and wl.next_checkin_due_at + timedelta(seconds=store.clock.reminder_after_seconds()) <= now
+                    and wl.next_checkin_due_at
+                    + timedelta(seconds=store.clock.reminder_after_seconds())
+                    <= now
                 ):
                     wl.reminder_sent_at = now
                     store._add_notification(
@@ -81,7 +86,9 @@ async def run_scheduler_tick(store: MeanwhileStore) -> dict[str, Any]:
 
         # Escalate declined or unanswered (3+ working days) practical side requests
         for share in store.shares.values():
-            is_declined_due = share.status == "declined" and share.sla_due_at and share.sla_due_at <= now
+            is_declined_due = (
+                share.status == "declined" and share.sla_due_at and share.sla_due_at <= now
+            )
             is_unanswered_due = (
                 share.status == "sent"
                 and share.recipient_code in ("academic", "finance", "accommodation")

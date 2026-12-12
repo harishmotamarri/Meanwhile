@@ -1,20 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import unittest
-from pathlib import Path
-
-API_ROOT = Path(__file__).resolve().parents[1]
-if str(API_ROOT) not in sys.path:
-    sys.path.insert(0, str(API_ROOT))
 
 from app.auth import create_hs256_jwt, verify_hs256_jwt
 from app.clock import VirtualClock, add_working_days, to_ist_day_and_block
-from app.safety import evaluate_safety
 from app.scheduler import run_scheduler_tick
 from app.sn_adapter import SnAdapter
-from app.splitter import contains_health_terms, rule_based_split, sanitize_department_draft, validate_llm_payload
+from app.splitter import (
+    contains_health_terms,
+    rule_based_split,
+    sanitize_department_draft,
+    validate_llm_payload,
+)
 from app.store import MeanwhileStore
 
 
@@ -62,7 +60,9 @@ class MeanwhileBackendTests(unittest.TestCase):
                 self.assertFalse(contains_health_terms(n.draft_text))
 
         # LLM payload trying to sneak mental-health term & first-person into academic is sanitized
-        sanitized = sanitize_department_draft("academic", "I have panic attacks and need an exam extension.")
+        sanitized = sanitize_department_draft(
+            "academic", "I have panic attacks and need an exam extension."
+        )
         self.assertFalse(contains_health_terms(sanitized))
         self.assertLessEqual(len(sanitized), 200)
 
@@ -92,7 +92,9 @@ class MeanwhileBackendTests(unittest.TestCase):
             for s in shares
             if s["recipient_code"] != "other"
         ]
-        approved = asyncio.run(self.store.apply_approval(self.aisha.id, res["request_id"], decisions))
+        approved = asyncio.run(
+            self.store.apply_approval(self.aisha.id, res["request_id"], decisions)
+        )
         self.assertFalse(approved["safety_triggered"])
         # Only wellbeing went to ServiceNow (academic withheld, other excluded)
         self.assertEqual(len(self.sn.records), 1)
@@ -125,24 +127,40 @@ class MeanwhileBackendTests(unittest.TestCase):
 
     def test_as05_as06_waitlist_gate_worse_checkin_tier1_and_slot_rescue_cascade(self) -> None:
         # Aisha shares wellbeing request -> held in awaiting_approval until adviser approves
-        req = asyncio.run(self.store.create_request(self.aisha.id, "Feeling exhausted ahead of exams and struggling to sleep."))
+        req = asyncio.run(
+            self.store.create_request(
+                self.aisha.id, "Feeling exhausted ahead of exams and struggling to sleep."
+            )
+        )
         wb = next(s for s in req["shares"] if s["recipient_code"] == "wellbeing")
-        asyncio.run(self.store.apply_approval(self.aisha.id, req["request_id"], [{"share_id": wb["id"], "decision": "approve"}]))
+        asyncio.run(
+            self.store.apply_approval(
+                self.aisha.id, req["request_id"], [{"share_id": wb["id"], "decision": "approve"}]
+            )
+        )
         self.assertEqual(self.store.waitlist[self.aisha.id].status, "awaiting_approval")
 
         # Adviser approves Aisha onto waitlist
-        wl_res = asyncio.run(self.store.approve_waitlist_by_adviser("ADV-MEERA-S", req["request_id"], internal_notes="Approved onto waitlist."))
+        wl_res = asyncio.run(
+            self.store.approve_waitlist_by_adviser(
+                "ADV-MEERA-S", req["request_id"], internal_notes="Approved onto waitlist."
+            )
+        )
         self.assertEqual(wl_res["waitlist_status"], "waiting")
 
         # Better & Same check-ins do not escalate priority or set worse_flag
         chk_same = asyncio.run(self.store.submit_checkin(self.aisha.id, "same", "Holding steady."))
         self.assertEqual(chk_same["tier"], 2)
-        chk_better = asyncio.run(self.store.submit_checkin(self.aisha.id, "better", "Felt better today."))
+        chk_better = asyncio.run(
+            self.store.submit_checkin(self.aisha.id, "better", "Felt better today.")
+        )
         self.assertEqual(chk_better["tier"], 2)
         self.assertFalse(self.store.waitlist[self.aisha.id].worse_flag)
 
         # Aisha submits Worse check-in -> Tier 1 + worse_checkin task (notes stay private)
-        chk = asyncio.run(self.store.submit_checkin(self.aisha.id, "worse", "Private check-in details."))
+        chk = asyncio.run(
+            self.store.submit_checkin(self.aisha.id, "worse", "Private check-in details.")
+        )
         self.assertFalse(chk["safety_triggered"])
         self.assertEqual(chk["tier"], 1)
         self.assertIsNotNone(chk["sla_task"])
@@ -150,7 +168,11 @@ class MeanwhileBackendTests(unittest.TestCase):
 
         # Resolving worse_checkin task requires a follow-up note
         with self.assertRaises(ValueError):
-            asyncio.run(self.store.update_adviser_task("ADV-MEERA-S", chk["sla_task"]["task_id"], status="resolved"))
+            asyncio.run(
+                self.store.update_adviser_task(
+                    "ADV-MEERA-S", chk["sla_task"]["task_id"], status="resolved"
+                )
+            )
         resolved = asyncio.run(
             self.store.update_adviser_task(
                 "ADV-MEERA-S",
@@ -168,7 +190,9 @@ class MeanwhileBackendTests(unittest.TestCase):
         self.assertEqual(offer1["cascade_depth"], 1)
 
         # Meera declines -> Aisha (Tier 1 via worse_flag) gets depth 2
-        dec1 = self.store.decline_or_expire_offer(offer1["offer_id"], "declined", actor_user_id=self.meera.id)
+        dec1 = self.store.decline_or_expire_offer(
+            offer1["offer_id"], "declined", actor_user_id=self.meera.id
+        )
         self.assertTrue(dec1["ok"])
         self.assertEqual(dec1["cascade"]["student_ref"], "STU-AISHA")
         self.assertEqual(dec1["cascade"]["cascade_depth"], 2)
@@ -246,9 +270,17 @@ class MeanwhileBackendTests(unittest.TestCase):
         claims = verify_hs256_jwt(adv_jwt, "test-secret", now)
         self.assertEqual(claims["role"], "adviser")
 
-        req = asyncio.run(self.store.create_request(self.aisha.id, "Overwhelmed before exams and trouble sleeping."))
+        req = asyncio.run(
+            self.store.create_request(
+                self.aisha.id, "Overwhelmed before exams and trouble sleeping."
+            )
+        )
         wb = next(s for s in req["shares"] if s["recipient_code"] == "wellbeing")
-        asyncio.run(self.store.apply_approval(self.aisha.id, req["request_id"], [{"share_id": wb["id"], "decision": "approve"}]))
+        asyncio.run(
+            self.store.apply_approval(
+                self.aisha.id, req["request_id"], [{"share_id": wb["id"], "decision": "approve"}]
+            )
+        )
 
         clar = asyncio.run(
             self.store.request_clarification_by_adviser(
@@ -263,11 +295,19 @@ class MeanwhileBackendTests(unittest.TestCase):
             self.store.apply_approval(
                 self.aisha.id,
                 req["request_id"],
-                [{"share_id": wb["id"], "decision": "approve", "edited_text": "Mornings IST work best for me."}],
+                [
+                    {
+                        "share_id": wb["id"],
+                        "decision": "approve",
+                        "edited_text": "Mornings IST work best for me.",
+                    }
+                ],
             )
         )
         self.assertFalse(resub["safety_triggered"])
-        wl_done = asyncio.run(self.store.approve_waitlist_by_adviser("ADV-MEERA-S", req["request_id"]))
+        wl_done = asyncio.run(
+            self.store.approve_waitlist_by_adviser("ADV-MEERA-S", req["request_id"])
+        )
         self.assertEqual(wl_done["waitlist_status"], "waiting")
 
 

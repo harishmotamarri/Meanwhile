@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
-UTC = timezone.utc
+UTC = UTC
 
 # Mon=1 .. Fri=5; Morning 09-12, Midday 12-15, Afternoon 15-18 IST
 BLOCK_WINDOWS: dict[str, tuple[int, int]] = {

@@ -8,8 +8,14 @@ from dataclasses import dataclass
 _CRISIS_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(kill\s+myself|end\s+my\s+life|take\s+my\s+own\s+life|end\s+it\s+all)\b", re.I),
     re.compile(r"\b(suicid(e|al)|self[-\s]?harm|hurt\s+myself|harm\s+myself|cut\s+myself)\b", re.I),
-    re.compile(r"\b(want\s+to\s+die|wish\s+i\s+was\s+dead|wish\s+i\s+were\s+dead|better\s+off\s+dead)\b", re.I),
-    re.compile(r"\b(no\s+reason\s+to\s+live|don'?t\s+want\s+to\s+be\s+here\s+anymore|can'?t\s+go\s+on)\b", re.I),
+    re.compile(
+        r"\b(want\s+to\s+die|wish\s+i\s+was\s+dead|wish\s+i\s+were\s+dead|better\s+off\s+dead)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(no\s+reason\s+to\s+live|don'?t\s+want\s+to\s+be\s+here\s+anymore|can'?t\s+go\s+on)\b",
+        re.I,
+    ),
     re.compile(r"\b(overdose|jump\s+off|hang\s+myself|slit\s+my)\b", re.I),
     re.compile(r"\b(someone\s+is\s+hurting\s+me|unsafe\s+right\s+now|immediate\s+danger)\b", re.I),
     re.compile(r"\b(jeena\s+nahi\s+chahta|marna\s+chahta|khud\s+ko\s+khatam)\b", re.I),

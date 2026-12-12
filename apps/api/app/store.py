@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import threading
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.audit import AppendOnlyAuditChain
@@ -195,7 +195,7 @@ class MeanwhileStore:
 
     def seed(self) -> None:
         with self._lock:
-            base_now = datetime(2026, 12, 11, 4, 0, 0, tzinfo=timezone.utc)
+            base_now = datetime(2026, 12, 11, 4, 0, 0, tzinfo=UTC)
             self.clock.reset(base_now)
             self.sn.reset()
             self.audit.clear_for_demo_reset()
@@ -214,15 +214,78 @@ class MeanwhileStore:
             self.support_items.clear()
 
             seeded_users = [
-                UserRec("10000000-0000-0000-0000-000000000001", "STU-AISHA", "Aisha Khan", "aisha.khan@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000002", "STU-ROHAN", "Rohan Verma", "rohan.verma@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000003", "STU-MEERA", "Meera Nair", "meera.nair@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000004", "STU-KABIR", "Kabir Mehta", "kabir.mehta@university.edu", "student", True),
-                UserRec("10000000-0000-0000-0000-000000000005", "STU-PRIYA", "Priya Iyer", "priya.iyer@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000006", "STU-DEV", "Dev Kulkarni", "dev.kulkarni@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000007", "STU-ANANYA", "Ananya Sen", "ananya.sen@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000008", "STU-ZOYA", "Zoya Siddiqui", "zoya.siddiqui@university.edu", "student", False),
-                UserRec("10000000-0000-0000-0000-000000000099", "ADV-MEERA-S", "Meera Sharma (Adviser)", "adviser.wellbeing@university.edu", "adviser", False),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000001",
+                    "STU-AISHA",
+                    "Aisha Khan",
+                    "aisha.khan@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000002",
+                    "STU-ROHAN",
+                    "Rohan Verma",
+                    "rohan.verma@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000003",
+                    "STU-MEERA",
+                    "Meera Nair",
+                    "meera.nair@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000004",
+                    "STU-KABIR",
+                    "Kabir Mehta",
+                    "kabir.mehta@university.edu",
+                    "student",
+                    True,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000005",
+                    "STU-PRIYA",
+                    "Priya Iyer",
+                    "priya.iyer@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000006",
+                    "STU-DEV",
+                    "Dev Kulkarni",
+                    "dev.kulkarni@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000007",
+                    "STU-ANANYA",
+                    "Ananya Sen",
+                    "ananya.sen@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000008",
+                    "STU-ZOYA",
+                    "Zoya Siddiqui",
+                    "zoya.siddiqui@university.edu",
+                    "student",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000099",
+                    "ADV-MEERA-S",
+                    "Meera Sharma (Adviser)",
+                    "adviser.wellbeing@university.edu",
+                    "adviser",
+                    False,
+                ),
             ]
             for u in seeded_users:
                 self.users[u.id] = u
@@ -272,18 +335,126 @@ class MeanwhileStore:
                 )
 
             slot_specs = [
-                ("30000000-0000-0000-0000-000000000001", "Counsellor A", "2026-12-14T04:00:00Z", 1, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-001"),
-                ("30000000-0000-0000-0000-000000000002", "Counsellor B", "2026-12-14T07:30:00Z", 1, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-002"),
-                ("30000000-0000-0000-0000-000000000003", "Counsellor A", "2026-12-15T04:30:00Z", 2, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-003"),
-                ("30000000-0000-0000-0000-000000000004", "Counsellor C", "2026-12-15T10:00:00Z", 2, "afternoon", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-004"),
-                ("30000000-0000-0000-0000-000000000005", "Counsellor B", "2026-12-16T04:00:00Z", 3, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-005"),
-                ("30000000-0000-0000-0000-000000000006", "Counsellor A", "2026-12-16T07:00:00Z", 3, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-006"),
-                ("30000000-0000-0000-0000-000000000007", "Counsellor C", "2026-12-17T04:30:00Z", 4, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-007"),
-                ("30000000-0000-0000-0000-000000000008", "Counsellor B", "2026-12-17T10:30:00Z", 4, "afternoon", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-008"),
-                ("30000000-0000-0000-0000-000000000009", "Counsellor A", "2026-12-18T04:00:00Z", 5, "morning", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-009"),
-                ("30000000-0000-0000-0000-000000000010", "Counsellor C", "2026-12-18T07:30:00Z", 5, "midday", "booked", "10000000-0000-0000-0000-000000000008", "SN-SLOT-010"),
-                ("30000000-0000-0000-0000-000000000011", "Counsellor B", "2026-12-21T04:30:00Z", 1, "morning", "open", None, "SN-SLOT-011"),
-                ("30000000-0000-0000-0000-000000000012", "Counsellor A", "2026-12-22T07:00:00Z", 2, "midday", "open", None, "SN-SLOT-012"),
+                (
+                    "30000000-0000-0000-0000-000000000001",
+                    "Counsellor A",
+                    "2026-12-14T04:00:00Z",
+                    1,
+                    "morning",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-001",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000002",
+                    "Counsellor B",
+                    "2026-12-14T07:30:00Z",
+                    1,
+                    "midday",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-002",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000003",
+                    "Counsellor A",
+                    "2026-12-15T04:30:00Z",
+                    2,
+                    "morning",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-003",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000004",
+                    "Counsellor C",
+                    "2026-12-15T10:00:00Z",
+                    2,
+                    "afternoon",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-004",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000005",
+                    "Counsellor B",
+                    "2026-12-16T04:00:00Z",
+                    3,
+                    "morning",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-005",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000006",
+                    "Counsellor A",
+                    "2026-12-16T07:00:00Z",
+                    3,
+                    "midday",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-006",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000007",
+                    "Counsellor C",
+                    "2026-12-17T04:30:00Z",
+                    4,
+                    "morning",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-007",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000008",
+                    "Counsellor B",
+                    "2026-12-17T10:30:00Z",
+                    4,
+                    "afternoon",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-008",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000009",
+                    "Counsellor A",
+                    "2026-12-18T04:00:00Z",
+                    5,
+                    "morning",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-009",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000010",
+                    "Counsellor C",
+                    "2026-12-18T07:30:00Z",
+                    5,
+                    "midday",
+                    "booked",
+                    "10000000-0000-0000-0000-000000000008",
+                    "SN-SLOT-010",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000011",
+                    "Counsellor B",
+                    "2026-12-21T04:30:00Z",
+                    1,
+                    "morning",
+                    "open",
+                    None,
+                    "SN-SLOT-011",
+                ),
+                (
+                    "30000000-0000-0000-0000-000000000012",
+                    "Counsellor A",
+                    "2026-12-22T07:00:00Z",
+                    2,
+                    "midday",
+                    "open",
+                    None,
+                    "SN-SLOT-012",
+                ),
             ]
             for sid, label, start_iso, dow, blk, st, booked_uid, sn_id in slot_specs:
                 starts = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
@@ -300,14 +471,86 @@ class MeanwhileStore:
                 )
 
             support_specs = [
-                ("40000000-0000-0000-0000-000000000001", "wellbeing", "Campus Drop-in Listening Room", "Quiet 20-minute non-clinical listening sessions on weekdays without a referral.", "Student Union Block B, Room 102", "+91-80-2345-6101", False, 1),
-                ("40000000-0000-0000-0000-000000000002", "academic", "Academic Mitigating Circumstances Desk", "Request assignment extensions or exam adjustments with minimal paperwork.", "Academic Registry, Ground Floor", "academic.support@university.edu", False, 2),
-                ("40000000-0000-0000-0000-000000000003", "finance", "Student Hardship & Fee Deferral Office", "Confidential short-term bursaries and tuition instalment options.", "Student Finance Counter, Admin Wing", "finance.aid@university.edu", False, 3),
-                ("40000000-0000-0000-0000-000000000004", "accommodation", "Hostel & Housing Warden Desk", "Room changes, quiet-floor requests, and off-campus housing guidance.", "Residential Life Office, Block A", "housing.warden@university.edu", False, 4),
-                ("40000000-0000-0000-0000-000000000005", "peer", "Peer Listener Circle", "Trained senior student volunteers for evening study and settling-in chats.", "Tue & Thu 18:00–19:30 IST · Library Annex", "peer.circle@university.edu", False, 5),
-                ("40000000-0000-0000-0000-000000000006", "wellbeing", "Guided Breathing & Sleep Audio Library", "Offline-friendly 5-minute 4-7-8 grounding and wind-down exercises while you wait.", "Student Wellbeing Quiet Pod, Room B14", "wellness.library@university.edu", False, 6),
-                ("40000000-0000-0000-0000-000000000007", "other", "International & First-Gen Student Cell", "Help with documentation, local transit, and campus orientation.", "Student Hub Room 104", "student.hub@university.edu", False, 7),
-                ("40000000-0000-0000-0000-000000000008", "urgent", "Campus 24/7 Duty Security & Care Line", "Immediate on-campus safety escort and urgent after-hours care.", "Main Gate Desk (24/7)", "+91-80-2345-0112", True, 8),
+                (
+                    "40000000-0000-0000-0000-000000000001",
+                    "wellbeing",
+                    "Campus Drop-in Listening Room",
+                    "Quiet 20-minute non-clinical listening sessions on weekdays without a referral.",
+                    "Student Union Block B, Room 102",
+                    "+91-80-2345-6101",
+                    False,
+                    1,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000002",
+                    "academic",
+                    "Academic Mitigating Circumstances Desk",
+                    "Request assignment extensions or exam adjustments with minimal paperwork.",
+                    "Academic Registry, Ground Floor",
+                    "academic.support@university.edu",
+                    False,
+                    2,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000003",
+                    "finance",
+                    "Student Hardship & Fee Deferral Office",
+                    "Confidential short-term bursaries and tuition instalment options.",
+                    "Student Finance Counter, Admin Wing",
+                    "finance.aid@university.edu",
+                    False,
+                    3,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000004",
+                    "accommodation",
+                    "Hostel & Housing Warden Desk",
+                    "Room changes, quiet-floor requests, and off-campus housing guidance.",
+                    "Residential Life Office, Block A",
+                    "housing.warden@university.edu",
+                    False,
+                    4,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000005",
+                    "peer",
+                    "Peer Listener Circle",
+                    "Trained senior student volunteers for evening study and settling-in chats.",
+                    "Tue & Thu 18:00–19:30 IST · Library Annex",
+                    "peer.circle@university.edu",
+                    False,
+                    5,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000006",
+                    "wellbeing",
+                    "Guided Breathing & Sleep Audio Library",
+                    "Offline-friendly 5-minute 4-7-8 grounding and wind-down exercises while you wait.",
+                    "Student Wellbeing Quiet Pod, Room B14",
+                    "wellness.library@university.edu",
+                    False,
+                    6,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000007",
+                    "other",
+                    "International & First-Gen Student Cell",
+                    "Help with documentation, local transit, and campus orientation.",
+                    "Student Hub Room 104",
+                    "student.hub@university.edu",
+                    False,
+                    7,
+                ),
+                (
+                    "40000000-0000-0000-0000-000000000008",
+                    "urgent",
+                    "Campus 24/7 Duty Security & Care Line",
+                    "Immediate on-campus safety escort and urgent after-hours care.",
+                    "Main Gate Desk (24/7)",
+                    "+91-80-2345-0112",
+                    True,
+                    8,
+                ),
             ]
             for sid, cat, title, desc, clbl, cval, urg, order in support_specs:
                 self.support_items.append(
@@ -355,7 +598,9 @@ class MeanwhileStore:
             and s.approved_text
             and s.status in ("approved", "sent")
         ]
-        approved_wb.sort(key=lambda s: s.approved_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        approved_wb.sort(
+            key=lambda s: s.approved_at or datetime.min.replace(tzinfo=UTC), reverse=True
+        )
         if approved_wb and approved_wb[0].approved_text:
             return f"Previously approved wellbeing context: {approved_wb[0].approved_text}"
         return "No prior student-approved wellbeing text on file (raw unapproved draft withheld per privacy policy)."
@@ -539,7 +784,9 @@ class MeanwhileStore:
                 else:
                     text_to_approve = (dec.get("edited_text") or share.draft_text).strip()
                     if share.recipient_code in ("academic", "finance", "accommodation"):
-                        text_to_approve = sanitize_department_draft(share.recipient_code, text_to_approve)
+                        text_to_approve = sanitize_department_draft(
+                            share.recipient_code, text_to_approve
+                        )
                         share.sla_due_at = add_working_days(now, 3)
                         share.last_dept_update_at = now
                     share.approved_text = text_to_approve[:500]
@@ -556,7 +803,9 @@ class MeanwhileStore:
                                 user_id=user_id,
                                 joined_at=now,
                                 status="awaiting_approval",
-                                last_checkin_mood=existing_wl.last_checkin_mood if existing_wl else None,
+                                last_checkin_mood=(
+                                    existing_wl.last_checkin_mood if existing_wl else None
+                                ),
                             )
                             self._add_notification(
                                 user_id,
@@ -574,16 +823,24 @@ class MeanwhileStore:
                     self.audit.append(
                         occurred_at=now,
                         actor_ref=self.users[user_id].student_ref,
-                        action="share.clarification_resubmitted" if is_clar_resubmit else "share.approved",
+                        action=(
+                            "share.clarification_resubmitted"
+                            if is_clar_resubmit
+                            else "share.approved"
+                        ),
                         entity_type="request_share",
                         entity_id=share.id,
                         metadata={"recipient_code": share.recipient_code},
                     )
 
             req_shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
-            approved_labels = [s.recipient_code for s in req_shares if s.status in ("approved", "sent")]
+            approved_labels = [
+                s.recipient_code for s in req_shares if s.status in ("approved", "sent")
+            ]
             withheld_count = sum(1 for s in req_shares if s.status == "withheld")
-            consent_summary = f"Approved: {', '.join(approved_labels) or 'none'}; Kept private: {withheld_count}"
+            consent_summary = (
+                f"Approved: {', '.join(approved_labels) or 'none'}; Kept private: {withheld_count}"
+            )
             wl = self.waitlist.get(user_id)
             student_ref = self.users[user_id].student_ref
 
@@ -594,7 +851,9 @@ class MeanwhileStore:
                     share.sn_sys_id,
                     state=(
                         "awaiting_waitlist_approval"
-                        if share.recipient_code == "wellbeing" and wl and wl.status == "awaiting_approval"
+                        if share.recipient_code == "wellbeing"
+                        and wl
+                        and wl.status == "awaiting_approval"
                         else "new"
                     ),
                     waitlist_status=wl.status if wl else "not_joined",
@@ -614,7 +873,9 @@ class MeanwhileStore:
                     waitlist_status=wl.status if wl else "not_joined",
                     priority=wl.adviser_priority if wl else "standard",
                     consent_summary=consent_summary,
-                    last_checkin_mood=(wl.last_checkin_mood if wl and wl.last_checkin_mood else "none"),
+                    last_checkin_mood=(
+                        wl.last_checkin_mood if wl and wl.last_checkin_mood else "none"
+                    ),
                 )
                 with self._lock:
                     share.sn_sys_id = sn_res["sys_id"]
@@ -624,7 +885,9 @@ class MeanwhileStore:
 
             if share.recipient_code == "wellbeing":
                 trigger_key = f"waitlist_review:{req.id}"
-                existing_task = next((t for t in self.sn.tasks if t.get("trigger_key") == trigger_key), None)
+                existing_task = next(
+                    (t for t in self.sn.tasks if t.get("trigger_key") == trigger_key), None
+                )
                 if existing_task:
                     self.sn.update_task(
                         existing_task["task_id"],
@@ -692,7 +955,9 @@ class MeanwhileStore:
                 for b in ("morning", "midday", "afternoon")
             ]
 
-    def update_availability(self, user_id: str, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def update_availability(
+        self, user_id: str, blocks: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         now = self.clock.now()
         with self._lock:
             grid = self.availability[user_id]
@@ -708,7 +973,9 @@ class MeanwhileStore:
             )
             return self.get_availability(user_id)
 
-    async def submit_checkin(self, user_id: str, mood: str, note_text: str | None) -> dict[str, Any]:
+    async def submit_checkin(
+        self, user_id: str, mood: str, note_text: str | None
+    ) -> dict[str, Any]:
         now = self.clock.now()
         safety = evaluate_safety(note_text)
         if safety.triggered:
@@ -800,7 +1067,9 @@ class MeanwhileStore:
             "intelligence": analyze_student_text(note_text or "", user_checkins, current_mood=mood),
         }
 
-    def release_slot_and_offer(self, slot_id: str | None = None, cascade_depth: int = 1) -> dict[str, Any]:
+    def release_slot_and_offer(
+        self, slot_id: str | None = None, cascade_depth: int = 1
+    ) -> dict[str, Any]:
         now = self.clock.now()
         with self._lock:
             slot: SlotRec | None = None
@@ -833,7 +1102,9 @@ class MeanwhileStore:
             )
             return self._create_offer_locked(slot, now, cascade_depth)
 
-    def _create_offer_locked(self, slot: SlotRec, now: datetime, cascade_depth: int) -> dict[str, Any]:
+    def _create_offer_locked(
+        self, slot: SlotRec, now: datetime, cascade_depth: int
+    ) -> dict[str, Any]:
         if cascade_depth > 3:
             slot.status = "open"
             slot.held_by_user_id = None
@@ -848,7 +1119,9 @@ class MeanwhileStore:
                 continue
             if wl.user_id in already_offered_uids or wl.user_id in pending_offer_uids:
                 continue
-            if not self.availability.get(wl.user_id, {}).get((slot.day_of_week, slot.block_code), False):
+            if not self.availability.get(wl.user_id, {}).get(
+                (slot.day_of_week, slot.block_code), False
+            ):
                 continue
             eligible.append(wl)
 
@@ -948,7 +1221,9 @@ class MeanwhileStore:
             )
             return {"ok": True, "offer_id": offer.id, "slot_id": slot.id}
 
-    def decline_or_expire_offer(self, offer_id: str, action: str, actor_user_id: str | None = None) -> dict[str, Any]:
+    def decline_or_expire_offer(
+        self, offer_id: str, action: str, actor_user_id: str | None = None
+    ) -> dict[str, Any]:
         now = self.clock.now()
         with self._lock:
             offer = self.offers.get(offer_id)
@@ -967,7 +1242,9 @@ class MeanwhileStore:
 
             self.audit.append(
                 occurred_at=now,
-                actor_ref=self.users[offer.user_id].student_ref if actor_user_id else "system:scheduler",
+                actor_ref=(
+                    self.users[offer.user_id].student_ref if actor_user_id else "system:scheduler"
+                ),
                 action=f"offer.{action}",
                 entity_type="offer",
                 entity_id=offer.id,
@@ -1195,20 +1472,34 @@ class MeanwhileStore:
                 if category == "all_open":
                     return task.get("status") != "resolved"
                 if category == "critical_alerts":
-                    return task.get("category") == "critical_alert" and task.get("status") != "resolved"
+                    return (
+                        task.get("category") == "critical_alert"
+                        and task.get("status") != "resolved"
+                    )
                 if category == "awaiting_waitlist":
-                    return task.get("category") == "waitlist_review" and task.get("status") != "resolved"
+                    return (
+                        task.get("category") == "waitlist_review"
+                        and task.get("status") != "resolved"
+                    )
                 if category == "worse_checkins":
-                    return task.get("category") == "worse_checkin" and task.get("status") != "resolved"
+                    return (
+                        task.get("category") == "worse_checkin" and task.get("status") != "resolved"
+                    )
                 if category == "dept_followups":
-                    return task.get("category") == "dept_followup" and task.get("status") != "resolved"
+                    return (
+                        task.get("category") == "dept_followup" and task.get("status") != "resolved"
+                    )
                 return task.get("category") == category
 
             enriched_tasks: list[dict[str, Any]] = []
             for t in all_tasks:
                 if not matches(t):
                     continue
-                user = self.users.get(t["user_id"]) if t.get("user_id") else self.users_by_ref.get(t["student_ref"])
+                user = (
+                    self.users.get(t["user_id"])
+                    if t.get("user_id")
+                    else self.users_by_ref.get(t["student_ref"])
+                )
                 wl = self.waitlist.get(user.id) if user else None
                 enriched_tasks.append(
                     {
@@ -1222,10 +1513,18 @@ class MeanwhileStore:
             open_tasks = [t for t in all_tasks if t.get("status") != "resolved"]
             counts = {
                 "all_open": len(open_tasks),
-                "critical_alerts": sum(1 for t in open_tasks if t.get("category") == "critical_alert"),
-                "awaiting_waitlist": sum(1 for t in open_tasks if t.get("category") == "waitlist_review"),
-                "worse_checkins": sum(1 for t in open_tasks if t.get("category") == "worse_checkin"),
-                "dept_followups": sum(1 for t in open_tasks if t.get("category") == "dept_followup"),
+                "critical_alerts": sum(
+                    1 for t in open_tasks if t.get("category") == "critical_alert"
+                ),
+                "awaiting_waitlist": sum(
+                    1 for t in open_tasks if t.get("category") == "waitlist_review"
+                ),
+                "worse_checkins": sum(
+                    1 for t in open_tasks if t.get("category") == "worse_checkin"
+                ),
+                "dept_followups": sum(
+                    1 for t in open_tasks if t.get("category") == "dept_followup"
+                ),
                 "overdue": sum(1 for t in open_tasks if is_overdue(t)),
             }
 
@@ -1292,13 +1591,15 @@ class MeanwhileStore:
                     "escalated_at": s.escalated_at.isoformat() if s.escalated_at else None,
                 }
                 for s in all_shares
-                if s.status != "withheld" and (s.approved_text is not None or s.status == "signposted")
+                if s.status != "withheld"
+                and (s.approved_text is not None or s.status == "signposted")
             ]
             withheld_count = sum(1 for s in all_shares if s.status == "withheld")
             linked_tasks = [
                 t
                 for t in self.sn.tasks
-                if t.get("request_id") == req.id or (t.get("user_id") == user.id and t.get("status") != "resolved")
+                if t.get("request_id") == req.id
+                or (t.get("user_id") == user.id and t.get("status") != "resolved")
             ]
             return {
                 "request_id": req.id,
@@ -1317,15 +1618,21 @@ class MeanwhileStore:
                         "adviser_priority": wl.adviser_priority,
                         "worse_flag": wl.worse_flag,
                         "last_checkin_mood": wl.last_checkin_mood,
-                        "last_checkin_at": wl.last_checkin_at.isoformat() if wl.last_checkin_at else None,
-                        "adviser_approved_at": wl.adviser_approved_at.isoformat() if wl.adviser_approved_at else None,
+                        "last_checkin_at": (
+                            wl.last_checkin_at.isoformat() if wl.last_checkin_at else None
+                        ),
+                        "adviser_approved_at": (
+                            wl.adviser_approved_at.isoformat() if wl.adviser_approved_at else None
+                        ),
                     }
                     if wl
                     else None
                 ),
                 "consent_summary": {
                     "approved_recipients": [
-                        s["recipient_code"] for s in visible_shares if s["recipient_code"] != "other"
+                        s["recipient_code"]
+                        for s in visible_shares
+                        if s["recipient_code"] != "other"
                     ],
                     "withheld_count": withheld_count,
                 },
@@ -1364,7 +1671,8 @@ class MeanwhileStore:
                     adviser_approved_at=now,
                     adviser_approved_by=adviser_ref,
                     last_checkin_at=now,
-                    next_checkin_due_at=now + timedelta(seconds=self.clock.checkin_interval_seconds()),
+                    next_checkin_due_at=now
+                    + timedelta(seconds=self.clock.checkin_interval_seconds()),
                 )
                 self.waitlist[req.user_id] = wl
             else:
@@ -1376,7 +1684,9 @@ class MeanwhileStore:
                     wl.adviser_priority = priority
                 if wl.next_checkin_due_at is None:
                     wl.last_checkin_at = now
-                    wl.next_checkin_due_at = now + timedelta(seconds=self.clock.checkin_interval_seconds())
+                    wl.next_checkin_due_at = now + timedelta(
+                        seconds=self.clock.checkin_interval_seconds()
+                    )
 
             review_task = next(
                 (
@@ -1393,7 +1703,11 @@ class MeanwhileStore:
                     now=now,
                     status="resolved",
                     priority="high" if wl.adviser_priority == "high" else "standard",
-                    internal_notes=internal_notes if internal_notes is not None else review_task.get("internal_notes", ""),
+                    internal_notes=(
+                        internal_notes
+                        if internal_notes is not None
+                        else review_task.get("internal_notes", "")
+                    ),
                     assigned_adviser_ref=adviser_ref,
                 )
 
@@ -1464,7 +1778,11 @@ class MeanwhileStore:
                         t["task_id"],
                         now=now,
                         priority=wl.adviser_priority,
-                        internal_notes=internal_notes if internal_notes is not None else t.get("internal_notes", ""),
+                        internal_notes=(
+                            internal_notes
+                            if internal_notes is not None
+                            else t.get("internal_notes", "")
+                        ),
                         assigned_adviser_ref=adviser_ref,
                     )
             self.audit.append(
@@ -1531,7 +1849,11 @@ class MeanwhileStore:
                     review_task["task_id"],
                     now=now,
                     status="awaiting_clarification",
-                    internal_notes=internal_notes if internal_notes is not None else review_task.get("internal_notes", ""),
+                    internal_notes=(
+                        internal_notes
+                        if internal_notes is not None
+                        else review_task.get("internal_notes", "")
+                    ),
                     assigned_adviser_ref=adviser_ref,
                 )
 
@@ -1874,7 +2196,6 @@ class MeanwhileStore:
             return {"offered": True, "notification_id": notif.id}
 
     async def seed_adviser_demo_samples(self) -> dict[str, Any]:
-        now = self.clock.now()
         aisha = self.users_by_ref.get("STU-AISHA")
         if aisha and not any(r.user_id == aisha.id for r in self.requests.values()):
             created = await self.create_request(
@@ -1885,14 +2206,18 @@ class MeanwhileStore:
                 decisions = [
                     {
                         "share_id": s["id"],
-                        "decision": "withhold" if s["recipient_code"] == "accommodation" else "approve",
+                        "decision": (
+                            "withhold" if s["recipient_code"] == "accommodation" else "approve"
+                        ),
                     }
                     for s in created["shares"]
                 ]
                 await self.apply_approval(aisha.id, created["request_id"], decisions)
         rohan = self.users_by_ref.get("STU-ROHAN")
         if rohan:
-            await self.submit_checkin(rohan.id, "worse", "Workload and sleep have felt harder this week.")
+            await self.submit_checkin(
+                rohan.id, "worse", "Workload and sleep have felt harder this week."
+            )
         return self.get_adviser_queue()
 
     def _serialize_slot(self, s: SlotRec) -> dict[str, Any]:

@@ -1,4 +1,5 @@
 """CI check ensuring business logic reads time exclusively from VirtualClock (clock.now())."""
+
 from __future__ import annotations
 
 import pathlib

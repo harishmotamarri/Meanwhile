@@ -296,8 +296,13 @@ class SnAdapter:
         self.outbound_briefs.append(brief_rec)
         return brief_rec
 
-    def enqueue_mock_event(self, event_type: str, payload: dict[str, Any], now: datetime) -> SnEvent:
-        if event_type == "declined_side_request" and not str(payload.get("decline_reason", "")).strip():
+    def enqueue_mock_event(
+        self, event_type: str, payload: dict[str, Any], now: datetime
+    ) -> SnEvent:
+        if (
+            event_type == "declined_side_request"
+            and not str(payload.get("decline_reason", "")).strip()
+        ):
             raise ValueError("decline_reason_mandatory")
         evt = SnEvent(
             cursor=len(self._event_queue) + 1,

@@ -97,7 +97,19 @@ def rule_based_split(raw_text: str) -> SplitOutput:
     ]
 
     side_candidates: list[SplitNeed] = []
-    if any(k in lowered for k in ("exam", "assignment", "deadline", "extension", "course", "attendance", "grade", "lecture")):
+    if any(
+        k in lowered
+        for k in (
+            "exam",
+            "assignment",
+            "deadline",
+            "extension",
+            "course",
+            "attendance",
+            "grade",
+            "lecture",
+        )
+    ):
         side_candidates.append(
             SplitNeed(
                 recipient_code="academic",
@@ -106,7 +118,20 @@ def rule_based_split(raw_text: str) -> SplitOutput:
                 send_to_servicenow=True,
             )
         )
-    if any(k in lowered for k in ("fee", "tuition", "rent", "money", "bursary", "scholarship", "financial", "loan", "afford")):
+    if any(
+        k in lowered
+        for k in (
+            "fee",
+            "tuition",
+            "rent",
+            "money",
+            "bursary",
+            "scholarship",
+            "financial",
+            "loan",
+            "afford",
+        )
+    ):
         side_candidates.append(
             SplitNeed(
                 recipient_code="finance",
@@ -115,7 +140,10 @@ def rule_based_split(raw_text: str) -> SplitOutput:
                 send_to_servicenow=True,
             )
         )
-    if any(k in lowered for k in ("hostel", "room", "roommate", "dorm", "housing", "accommodation", "noise", "flat")):
+    if any(
+        k in lowered
+        for k in ("hostel", "room", "roommate", "dorm", "housing", "accommodation", "noise", "flat")
+    ):
         side_candidates.append(
             SplitNeed(
                 recipient_code="accommodation",
@@ -124,7 +152,10 @@ def rule_based_split(raw_text: str) -> SplitOutput:
                 send_to_servicenow=True,
             )
         )
-    if any(k in lowered for k in ("visa", "passport", "library", "club", "transport", "bus", "mentor", "peer")):
+    if any(
+        k in lowered
+        for k in ("visa", "passport", "library", "club", "transport", "bus", "mentor", "peer")
+    ):
         side_candidates.append(
             SplitNeed(
                 recipient_code="other",
@@ -171,7 +202,9 @@ def validate_llm_payload(payload: dict) -> SplitOutput:
                 SplitNeed(
                     recipient_code="other",
                     category=category,
-                    draft_text=(draft or "Signposted to campus resources (not sent to ServiceNow).")[:200],
+                    draft_text=(
+                        draft or "Signposted to campus resources (not sent to ServiceNow)."
+                    )[:200],
                     send_to_servicenow=False,
                 )
             )

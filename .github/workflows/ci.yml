@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: ruff check app tests scripts
-      - run: black --check app tests scripts
+      - run: ruff check .
+      - run: black --check .
       - run: python scripts/check_clock_usage.py
       - run: pip-audit
       - run: pytest -q

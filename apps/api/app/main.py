@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.auth import create_hs256_jwt, verify_hs256_jwt
 from app.clock import VirtualClock
@@ -62,11 +66,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             while not stop_event.is_set():
                 try:
                     await run_scheduler_tick(store)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger("meanwhile.scheduler").warning("tick_failed: %s", exc)
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=cfg.sn_poll_seconds)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
 
         task = asyncio.create_task(_loop())
@@ -110,7 +114,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="demo_disabled")
         if cfg.demo_key:
             if not x_demo_key or not hmac.compare_digest(x_demo_key, cfg.demo_key):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_demo_key")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="invalid_demo_key"
+                )
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -241,14 +247,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "id": r.id,
                 "status": r.status,
                 "safety_flagged": r.safety_flagged,
-                "shares": [store._serialize_share(store.shares[sid]) for sid in r.share_ids if sid in store.shares],
+                "shares": [
+                    store._serialize_share(store.shares[sid])
+                    for sid in r.share_ids
+                    if sid in store.shares
+                ],
                 "created_at": r.created_at.isoformat(),
             }
             for r in store.requests.values()
             if r.user_id == uid
         ]
         booked_slot = next(
-            (s for s in store.slots.values() if s.booked_by_user_id == uid and s.status == "booked"),
+            (
+                s
+                for s in store.slots.values()
+                if s.booked_by_user_id == uid and s.status == "booked"
+            ),
             None,
         )
         return {
@@ -259,8 +273,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "joined_at": wl.joined_at.isoformat(),
                     "worse_flag": wl.worse_flag,
                     "adviser_priority": wl.adviser_priority,
-                    "last_checkin_at": wl.last_checkin_at.isoformat() if wl.last_checkin_at else None,
-                    "next_checkin_due_at": wl.next_checkin_due_at.isoformat() if wl.next_checkin_due_at else None,
+                    "last_checkin_at": (
+                        wl.last_checkin_at.isoformat() if wl.last_checkin_at else None
+                    ),
+                    "next_checkin_due_at": (
+                        wl.next_checkin_due_at.isoformat() if wl.next_checkin_due_at else None
+                    ),
                 }
                 if wl
                 else None
@@ -279,7 +297,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/availability")
-    async def get_availability(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    async def get_availability(
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
         return {"timezone": "Asia/Kolkata", "blocks": store.get_availability(claims["sub"])}
 
     @app.put("/api/availability")
@@ -296,11 +316,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await store.submit_checkin(claims["sub"], body.mood, body.note_text)
 
     @app.get("/api/offers/active")
-    async def get_active_offer(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    async def get_active_offer(
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
         uid = claims["sub"]
         now = store.clock.now()
         offer = next(
-            (o for o in store.offers.values() if o.user_id == uid and o.status == "pending" and o.expires_at > now),
+            (
+                o
+                for o in store.offers.values()
+                if o.user_id == uid and o.status == "pending" and o.expires_at > now
+            ),
             None,
         )
         if not offer:
@@ -345,7 +371,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return res
 
     @app.get("/api/notifications")
-    async def list_notifications(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    async def list_notifications(
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
         uid = claims["sub"]
         items = [
             {
@@ -392,7 +420,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/briefs/current")
-    async def get_current_brief(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    async def get_current_brief(
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
         uid = claims["sub"]
         brief = next((b for b in reversed(list(store.briefs.values())) if b.user_id == uid), None)
         return {"brief": store._serialize_brief(brief) if brief else None}
@@ -462,7 +492,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "waiting": sum(1 for w in store.waitlist.values() if w.status == "waiting"),
                 "offered": sum(1 for w in store.waitlist.values() if w.status == "offered"),
                 "booked": sum(1 for w in store.waitlist.values() if w.status == "booked"),
-                "slots_open": sum(1 for s in store.slots.values() if s.status in ("open", "released")),
+                "slots_open": sum(
+                    1 for s in store.slots.values() if s.status in ("open", "released")
+                ),
                 "slots_held": sum(1 for s in store.slots.values() if s.status == "held"),
                 "sn_records": len(store.sn.records),
                 "sn_tasks": len(store.sn.tasks),
@@ -733,7 +765,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/demo/adviser/request-clarification", dependencies=[Depends(require_demo_access)])
+    @app.post(
+        "/api/demo/adviser/request-clarification", dependencies=[Depends(require_demo_access)]
+    )
     async def demo_adviser_request_clarification(body: AdviserClarificationInput) -> dict[str, Any]:
         try:
             return await store.request_clarification_by_adviser(
@@ -840,6 +874,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def demo_audit_verify() -> dict[str, Any]:
         ok, count = store.audit.verify_chain()
         return {"valid": ok, "verified_count": count}
+
+    # Production SPA serving: mount apps/web/dist only if it exists
+    web_dist = Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
+    if web_dist.is_dir():
+        assets_dir = web_dist / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="web-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def spa_fallback(full_path: str) -> FileResponse:
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not_found")
+            candidate = (web_dist / full_path).resolve()
+            if full_path and candidate.is_file() and candidate.is_relative_to(web_dist.resolve()):
+                return FileResponse(candidate)
+            return FileResponse(web_dist / "index.html")
 
     return app
 
