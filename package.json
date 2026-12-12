@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173",
+    "dev:all": "node scripts/dev-all.mjs",
     "build": "vite build",
     "preview": "vite preview",
+    "deploy": "npx vercel@latest project update --framework services && npx vercel@latest deploy",
+    "deploy:prod": "npx vercel@latest project update --framework services && npx vercel@latest deploy --prod",
     "clean": "rm -rf dist",
     "lint": "eslint . && tsc --noEmit",
     "typecheck": "tsc --noEmit",

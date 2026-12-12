@@ -15,9 +15,11 @@ Configure these in `.env` (or `.env.local`) for local development:
 
 ## Running with the Live API (`VITE_API_MODE=http`)
 
-1. Start the FastAPI backend on `http://localhost:8000` (`uvicorn app.main:app --reload --port 8000` from `apps/api`).
-2. Start the frontend (`npm run dev` on port `5173`), which automatically proxies `/api/*` requests to `http://localhost:8000`.
-3. Set `VITE_API_MODE=http` and `VITE_API_BASE_URL=/api`.
+From the repository root, run `npm run dev:all` to start the FastAPI backend
+on port `8000` and the Vite frontend on port `5173`. The Vite dev server proxies
+`/api/*` requests to FastAPI. This requires `uv` to be installed.
+
+For Vercel deployment instructions, see [deployment-vercel.md](../../docs/deployment-vercel.md).
 
 ## Mock Mode Behavior
 
