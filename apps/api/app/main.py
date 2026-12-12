@@ -3,14 +3,18 @@ from __future__ import annotations
 import asyncio
 import hmac
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth import create_hs256_jwt, verify_hs256_jwt
 from app.clock import VirtualClock
-from app.config import Settings, load_settings
+from app.config import Settings, load_settings, validate_runtime_settings
 from app.intelligence import GroqUnavailableError
 from app.scheduler import run_scheduler_tick
 from app.schemas import (
@@ -39,6 +43,7 @@ from app.store import MeanwhileStore
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or load_settings()
+    validate_runtime_settings(cfg)
     clock = VirtualClock(timer_profile=cfg.timer_profile)
     sn = SnAdapter(
         mode=cfg.sn_mode,
@@ -106,17 +111,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
-    def require_adviser_role(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-        if claims.get("role") != "adviser":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="adviser_role_required",
-            )
-        return claims
+    def require_roles(*allowed_roles: str):
+        def _checker(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+            if claims.get("role") not in allowed_roles:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="insufficient_role",
+                )
+            return claims
+
+        return _checker
+
+    require_adviser_role = require_roles("adviser")
 
     def require_demo_access(x_demo_key: str | None = Header(default=None)) -> None:
         if not cfg.demo_mode:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="demo_disabled")
+        is_dev = cfg.app_env.lower() in ("development", "dev", "test")
+        if not is_dev and not cfg.demo_key:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_demo_key")
         if cfg.demo_key:
             if not x_demo_key or not hmac.compare_digest(x_demo_key, cfg.demo_key):
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid_demo_key")
@@ -463,49 +476,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return store.withdraw_waitlist(claims["sub"], body.reason)
 
     # --- Demo Console endpoints (/api/demo/*) ---
-    @app.get("/api/demo/state", dependencies=[Depends(require_demo_access)])
-    async def demo_state() -> dict[str, Any]:
-        chain_ok, count = store.audit.verify_chain()
-        return {
-            "now_utc": store.clock.now().isoformat(),
-            "now_ist": store.clock.now_ist().isoformat(),
-            "offset_seconds": store.clock.offset_seconds,
-            "timer_profile": store.clock.timer_profile,
-            "sn_mode": store.sn.mode,
-            "groq_mode": store.groq_mode,
-            "counters": {
-                "waiting": sum(1 for w in store.waitlist.values() if w.status == "waiting"),
-                "offered": sum(1 for w in store.waitlist.values() if w.status == "offered"),
-                "booked": sum(1 for w in store.waitlist.values() if w.status == "booked"),
-                "slots_open": sum(1 for s in store.slots.values() if s.status in ("open", "released")),
-                "slots_held": sum(1 for s in store.slots.values() if s.status == "held"),
-                "sn_records": len(store.sn.records),
-                "sn_tasks": len(store.sn.tasks),
-                "audit_entries": count,
-                "audit_chain_valid": chain_ok,
-            },
-        }
+    if cfg.demo_mode:
 
-    @app.post("/api/demo/clock/advance", dependencies=[Depends(require_demo_access)])
-    async def demo_clock_advance(body: ClockAdvanceInput) -> dict[str, Any]:
-        preset_map = {"+1h": 3600, "+1d": 86400, "+7d": 7 * 86400}
-        secs = preset_map[body.preset] if body.preset else (body.seconds or 3600)
-        store.clock.advance(secs)
-        tick = await run_scheduler_tick(store)
-        return {
-            "now_utc": store.clock.now().isoformat(),
-            "now_ist": store.clock.now_ist().isoformat(),
-            "tick": tick,
-        }
+        @app.get("/api/demo/state", dependencies=[Depends(require_demo_access)])
+        async def demo_state() -> dict[str, Any]:
+            chain_ok, count = store.audit.verify_chain()
+            return {
+                "now_utc": store.clock.now().isoformat(),
+                "now_ist": store.clock.now_ist().isoformat(),
+                "offset_seconds": store.clock.offset_seconds,
+                "timer_profile": store.clock.timer_profile,
+                "sn_mode": store.sn.mode,
+                "groq_mode": store.groq_mode,
+                "counters": {
+                    "waiting": sum(1 for w in store.waitlist.values() if w.status == "waiting"),
+                    "offered": sum(1 for w in store.waitlist.values() if w.status == "offered"),
+                    "booked": sum(1 for w in store.waitlist.values() if w.status == "booked"),
+                    "slots_open": sum(
+                        1 for s in store.slots.values() if s.status in ("open", "released")
+                    ),
+                    "slots_held": sum(1 for s in store.slots.values() if s.status == "held"),
+                    "sn_records": len(store.sn.records),
+                    "sn_tasks": len(store.sn.tasks),
+                    "audit_entries": count,
+                    "audit_chain_valid": chain_ok,
+                },
+            }
 
-    @app.post("/api/demo/tick", dependencies=[Depends(require_demo_access)])
-    async def demo_tick() -> dict[str, Any]:
-        return {"tick": await run_scheduler_tick(store), "now_utc": store.clock.now().isoformat()}
+        @app.post("/api/demo/clock/advance", dependencies=[Depends(require_demo_access)])
+        async def demo_clock_advance(body: ClockAdvanceInput) -> dict[str, Any]:
+            preset_map = {"+1h": 3600, "+1d": 86400, "+7d": 7 * 86400}
+            secs = preset_map[body.preset] if body.preset else (body.seconds or 3600)
+            store.clock.advance(secs)
+            tick = await run_scheduler_tick(store)
+            return {
+                "now_utc": store.clock.now().isoformat(),
+                "now_ist": store.clock.now_ist().isoformat(),
+                "tick": tick,
+            }
 
-    @app.post("/api/demo/slot/release", dependencies=[Depends(require_demo_access)])
-    async def demo_slot_release(request: Request) -> dict[str, Any]:
-        payload = await request.json() if (await request.body()) else {}
-        return store.release_slot_and_offer(payload.get("slot_id"))
+        @app.post("/api/demo/tick", dependencies=[Depends(require_demo_access)])
+        async def demo_tick() -> dict[str, Any]:
+            return {
+                "tick": await run_scheduler_tick(store),
+                "now_utc": store.clock.now().isoformat(),
+            }
+
+        @app.post("/api/demo/slot/release", dependencies=[Depends(require_demo_access)])
+        async def demo_slot_release(request: Request) -> dict[str, Any]:
+            payload = await request.json() if (await request.body()) else {}
+            return store.release_slot_and_offer(payload.get("slot_id"))
 
     # --- Wellbeing Adviser endpoints (/api/adviser/*, requires role === 'adviser') ---
     @app.get("/api/adviser/queue")
@@ -725,138 +745,179 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # --- Demo Console Adviser simulator endpoints ---
-    @app.get("/api/demo/adviser/queue", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_queue(category: str | None = None) -> dict[str, Any]:
-        return store.get_adviser_queue(category)
+    if cfg.demo_mode:
 
-    @app.get("/api/demo/adviser/requests/{request_id}", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_request_detail(request_id: str) -> dict[str, Any]:
-        try:
-            return store.get_adviser_request_detail(request_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        @app.get("/api/demo/adviser/queue", dependencies=[Depends(require_demo_access)])
+        async def demo_adviser_queue(category: str | None = None) -> dict[str, Any]:
+            return store.get_adviser_queue(category)
 
-    @app.post("/api/demo/adviser/approve-waitlist", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_approve_waitlist(body: AdviserApproveWaitlistInput) -> dict[str, Any]:
-        try:
-            return await store.approve_waitlist_by_adviser(
-                "ADV-MEERA-S",
-                body.request_id or "",
-                priority=body.priority,
-                internal_notes=body.internal_notes,
-            )
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @app.post("/api/demo/adviser/request-clarification", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_request_clarification(body: AdviserClarificationInput) -> dict[str, Any]:
-        try:
-            return await store.request_clarification_by_adviser(
-                "ADV-MEERA-S",
-                body.request_id or "",
-                body.clarification_note,
-                body.internal_notes,
-            )
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    @app.post("/api/demo/adviser/task-update", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_task_update(body: AdviserTaskUpdateInput) -> dict[str, Any]:
-        try:
-            updated = await store.update_adviser_task(
-                "ADV-MEERA-S",
-                body.task_id or "",
-                status=body.status,
-                priority=body.priority,
-                internal_notes=body.internal_notes,
-                department_action=body.department_action,
-                target_department=body.target_department,
-            )
-            return {"task": updated}
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    @app.post("/api/demo/adviser/set-priority", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_set_priority(body: DemoSetPriorityInput) -> dict[str, Any]:
-        user = store.users_by_ref.get(body.student_ref)
-        if not user:
-            raise HTTPException(status_code=404, detail="student_not_found")
-        wl = store.waitlist.get(user.id)
-        if not wl:
-            raise HTTPException(status_code=404, detail="waitlist_entry_not_found")
-        wl.adviser_priority = body.priority
-        store.audit.append(
-            occurred_at=store.clock.now(),
-            actor_ref="adviser:demo",
-            action="adviser.priority_updated",
-            entity_type="waitlist_entry",
-            entity_id=wl.id,
-            metadata={"student_ref": body.student_ref, "priority": body.priority},
+        @app.get(
+            "/api/demo/adviser/requests/{request_id}",
+            dependencies=[Depends(require_demo_access)],
         )
-        return {"student_ref": body.student_ref, "adviser_priority": body.priority}
+        async def demo_adviser_request_detail(request_id: str) -> dict[str, Any]:
+            try:
+                return store.get_adviser_request_detail(request_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/demo/adviser/seed-samples", dependencies=[Depends(require_demo_access)])
-    async def demo_adviser_seed_samples() -> dict[str, Any]:
-        return await store.seed_adviser_demo_samples()
+        @app.post(
+            "/api/demo/adviser/approve-waitlist",
+            dependencies=[Depends(require_demo_access)],
+        )
+        async def demo_adviser_approve_waitlist(
+            body: AdviserApproveWaitlistInput,
+        ) -> dict[str, Any]:
+            try:
+                return await store.approve_waitlist_by_adviser(
+                    "ADV-MEERA-S",
+                    body.request_id or "",
+                    priority=body.priority,
+                    internal_notes=body.internal_notes,
+                )
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/demo/adviser/decline-share", dependencies=[Depends(require_demo_access)])
-    async def demo_decline_share(body: AdviserDeclineShareInput) -> dict[str, Any]:
-        try:
-            return {"share": await store.handle_declined_share(body.share_id, body.decline_reason)}
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        @app.post(
+            "/api/demo/adviser/request-clarification",
+            dependencies=[Depends(require_demo_access)],
+        )
+        async def demo_adviser_request_clarification(
+            body: AdviserClarificationInput,
+        ) -> dict[str, Any]:
+            try:
+                return await store.request_clarification_by_adviser(
+                    "ADV-MEERA-S",
+                    body.request_id or "",
+                    body.clarification_note,
+                    body.internal_notes,
+                )
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/demo/config", dependencies=[Depends(require_demo_access)])
-    async def demo_config(body: DemoConfigInput) -> dict[str, Any]:
-        if body.sn_mode:
-            store.sn.mode = body.sn_mode
-        if body.groq_mode:
-            store.groq_mode = body.groq_mode
-        if body.timer_profile:
-            store.clock.timer_profile = body.timer_profile
-        return {
-            "sn_mode": store.sn.mode,
-            "groq_mode": store.groq_mode,
-            "timer_profile": store.clock.timer_profile,
-        }
+        @app.post("/api/demo/adviser/task-update", dependencies=[Depends(require_demo_access)])
+        async def demo_adviser_task_update(body: AdviserTaskUpdateInput) -> dict[str, Any]:
+            try:
+                updated = await store.update_adviser_task(
+                    "ADV-MEERA-S",
+                    body.task_id or "",
+                    status=body.status,
+                    priority=body.priority,
+                    internal_notes=body.internal_notes,
+                    department_action=body.department_action,
+                    target_department=body.target_department,
+                )
+                return {"task": updated}
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.post("/api/demo/reset", dependencies=[Depends(require_demo_access)])
-    async def demo_reset() -> dict[str, Any]:
-        store.seed()
-        if cfg.app_env.lower() not in ("prod", "production") and cfg.sn_mode == "mock":
-            await store.seed_adviser_demo_samples()
-        return {"reset": True, "now_utc": store.clock.now().isoformat()}
+        @app.post("/api/demo/adviser/set-priority", dependencies=[Depends(require_demo_access)])
+        async def demo_adviser_set_priority(body: DemoSetPriorityInput) -> dict[str, Any]:
+            user = store.users_by_ref.get(body.student_ref)
+            if not user:
+                raise HTTPException(status_code=404, detail="student_not_found")
+            wl = store.waitlist.get(user.id)
+            if not wl:
+                raise HTTPException(status_code=404, detail="waitlist_entry_not_found")
+            wl.adviser_priority = body.priority
+            store.audit.append(
+                occurred_at=store.clock.now(),
+                actor_ref="adviser:demo",
+                action="adviser.priority_updated",
+                entity_type="waitlist_entry",
+                entity_id=wl.id,
+                metadata={"student_ref": body.student_ref, "priority": body.priority},
+            )
+            return {"student_ref": body.student_ref, "adviser_priority": body.priority}
 
-    @app.get("/api/demo/audit", dependencies=[Depends(require_demo_access)])
-    async def demo_audit() -> dict[str, Any]:
-        ok, count = store.audit.verify_chain()
-        return {
-            "valid": ok,
-            "count": count,
-            "entries": [
-                {
-                    "seq": e.seq,
-                    "occurred_at": e.occurred_at,
-                    "actor_ref": e.actor_ref,
-                    "action": e.action,
-                    "entity_type": e.entity_type,
-                    "entity_id": e.entity_id,
-                    "metadata": e.metadata_json,
-                    "prev_hash": e.prev_hash,
-                    "row_hash": e.row_hash,
+        @app.post("/api/demo/adviser/seed-samples", dependencies=[Depends(require_demo_access)])
+        async def demo_adviser_seed_samples() -> dict[str, Any]:
+            return await store.seed_adviser_demo_samples()
+
+        @app.post("/api/demo/adviser/decline-share", dependencies=[Depends(require_demo_access)])
+        async def demo_decline_share(body: AdviserDeclineShareInput) -> dict[str, Any]:
+            try:
+                return {
+                    "share": await store.handle_declined_share(
+                        body.share_id, body.decline_reason
+                    )
                 }
-                for e in store.audit.entries()[-50:]
-            ],
-        }
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/demo/audit/verify", dependencies=[Depends(require_demo_access)])
-    async def demo_audit_verify() -> dict[str, Any]:
-        ok, count = store.audit.verify_chain()
-        return {"valid": ok, "verified_count": count}
+        @app.post("/api/demo/config", dependencies=[Depends(require_demo_access)])
+        async def demo_config(body: DemoConfigInput) -> dict[str, Any]:
+            if body.sn_mode:
+                store.sn.mode = body.sn_mode
+            if body.groq_mode:
+                store.groq_mode = body.groq_mode
+            if body.timer_profile:
+                store.clock.timer_profile = body.timer_profile
+            return {
+                "sn_mode": store.sn.mode,
+                "groq_mode": store.groq_mode,
+                "timer_profile": store.clock.timer_profile,
+            }
+
+        @app.post("/api/demo/reset", dependencies=[Depends(require_demo_access)])
+        async def demo_reset() -> dict[str, Any]:
+            store.seed()
+            if cfg.app_env.lower() not in ("prod", "production") and cfg.sn_mode == "mock":
+                await store.seed_adviser_demo_samples()
+            return {"reset": True, "now_utc": store.clock.now().isoformat()}
+
+        @app.get("/api/demo/audit", dependencies=[Depends(require_demo_access)])
+        async def demo_audit() -> dict[str, Any]:
+            ok, count = store.audit.verify_chain()
+            return {
+                "valid": ok,
+                "count": count,
+                "entries": [
+                    {
+                        "seq": e.seq,
+                        "occurred_at": e.occurred_at,
+                        "actor_ref": e.actor_ref,
+                        "action": e.action,
+                        "entity_type": e.entity_type,
+                        "entity_id": e.entity_id,
+                        "metadata": e.metadata_json,
+                        "prev_hash": e.prev_hash,
+                        "row_hash": e.row_hash,
+                    }
+                    for e in store.audit.entries()[-50:]
+                ],
+            }
+
+        @app.get("/api/demo/audit/verify", dependencies=[Depends(require_demo_access)])
+        async def demo_audit_verify() -> dict[str, Any]:
+            ok, count = store.audit.verify_chain()
+            return {"valid": ok, "verified_count": count}
+
+    web_dist = Path(__file__).resolve().parents[2] / "web" / "dist"
+    web_index = web_dist / "index.html"
+    if web_index.exists():
+        assets_dir = web_dist / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web-assets")
+
+        @app.exception_handler(StarletteHTTPException)
+        async def _spa_or_http_error(request: Request, exc: StarletteHTTPException):
+            path = request.url.path.lstrip("/")
+            if (
+                exc.status_code == status.HTTP_404_NOT_FOUND
+                and request.method in ("GET", "HEAD")
+                and not path.startswith("api/")
+                and path != "api"
+            ):
+                candidate = (web_dist / path).resolve()
+                if path and candidate.is_file() and web_dist.resolve() in candidate.parents:
+                    return FileResponse(str(candidate))
+                return FileResponse(str(web_index))
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     return app
 

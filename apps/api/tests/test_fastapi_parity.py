@@ -55,6 +55,7 @@ def test_auth_profiles_and_intelligence() -> None:
     )
     assert req_res.status_code == 200
     body = req_res.json()
+    assert "riskAssessment" not in body["intelligence"]
     assert body["intelligence"]["sentiment"]["label"] == "negative"
     assert "overwhelmed" in body["intelligence"]["sentiment"]["evidence"]
 
@@ -64,7 +65,19 @@ def test_auth_profiles_and_intelligence() -> None:
         json={"mood": "worse", "note_text": "Still feeling stressed about exams."},
     )
     assert chk_res.status_code == 200
+    assert "riskAssessment" not in chk_res.json()["intelligence"]
     assert chk_res.json()["intelligence"]["supportStatus"]["category"] == "adviser_follow_up"
+
+    # Risk assessment stays available to staff on adviser detail
+    adv_headers = _login_headers(client, "ADV-MEERA-S")
+    detail_res = client.get(f"/api/adviser/requests/{body['request_id']}", headers=adv_headers)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["risk_assessment"]["level"] in (
+        "low",
+        "medium",
+        "high",
+        "critical",
+    )
 
 
 def test_live_groq_failure_is_reported_instead_of_returning_mock_analysis() -> None:

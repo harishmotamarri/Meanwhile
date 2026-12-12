@@ -26,7 +26,7 @@ export interface IntelligenceResult {
     category: 'not_assessed' | 'checkin_recorded' | 'adviser_follow_up' | 'urgent_support';
     basis: 'no_explicit_signal' | 'student_checkin' | 'fixed_phrase_check';
   };
-  riskAssessment: {
+  riskAssessment?: {
     level: 'low' | 'medium' | 'high' | 'critical';
     priority: AdviserTaskPriority;
     basis: string[];

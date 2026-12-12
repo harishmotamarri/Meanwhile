@@ -46,17 +46,29 @@ def create_hs256_jwt(
     return f"{h_b64}.{p_b64}.{_b64url_encode(sig)}"
 
 
+REQUIRED_JWT_CLAIMS: tuple[str, ...] = ("sub", "role", "student_ref", "iat", "exp")
+
+
 def verify_hs256_jwt(token: str, secret: str, now_utc: datetime) -> dict[str, Any]:
     parts = token.split(".")
     if len(parts) != 3:
         raise ValueError("Invalid token format")
     h_b64, p_b64, s_b64 = parts
+    try:
+        header = json.loads(_b64url_decode(h_b64).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Invalid token header") from exc
+    if header.get("alg") != "HS256":
+        raise ValueError("Unsupported token algorithm")
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
     expected_sig = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
     actual_sig = _b64url_decode(s_b64)
     if not hmac.compare_digest(expected_sig, actual_sig):
         raise ValueError("Invalid token signature")
     payload = json.loads(_b64url_decode(p_b64).decode("utf-8"))
+    for claim in REQUIRED_JWT_CLAIMS:
+        if claim not in payload or payload[claim] is None or payload[claim] == "":
+            raise ValueError(f"Missing required claim: {claim}")
     if int(payload.get("exp", 0)) <= int(now_utc.astimezone(timezone.utc).timestamp()):
         raise ValueError("Token expired")
     return payload

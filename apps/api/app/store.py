@@ -383,6 +383,11 @@ class MeanwhileStore:
             sla_due_at=now + timedelta(minutes=15),
             now=now,
         )
+    @staticmethod
+    def _student_intelligence_payload(intelligence: dict[str, Any]) -> dict[str, Any]:
+        """Strip staff-only risk scoring before returning analysis to students."""
+        return {k: v for k, v in intelligence.items() if k != "riskAssessment"}
+
     async def create_request(self, user_id: str, raw_text: str) -> dict[str, Any]:
         now = self.clock.now()
         safety = evaluate_safety(raw_text)
@@ -487,7 +492,7 @@ class MeanwhileStore:
                 "request_id": req_id,
                 "status": "pending_consent",
                 "used_fallback": split_out.used_fallback,
-                "intelligence": intelligence,
+                "intelligence": self._student_intelligence_payload(intelligence),
                 "shares": shares_payload,
             }
 
@@ -576,9 +581,7 @@ class MeanwhileStore:
                                 user_id=user_id,
                                 joined_at=now,
                                 status="awaiting_approval",
-                                adviser_priority=(
-                                    "high" if req.risk_priority == "high" else "standard"
-                                ),
+                                adviser_priority="standard",
                                 last_checkin_mood=existing_wl.last_checkin_mood if existing_wl else None,
                             )
                             self._add_notification(
@@ -594,12 +597,6 @@ class MeanwhileStore:
                                 "Updated note sent to adviser",
                                 "Thank you for updating your wording. An adviser will review it shortly.",
                             )
-                        elif req.risk_priority == "high" and existing_wl.status in (
-                            "awaiting_approval",
-                            "waiting",
-                            "offered",
-                        ):
-                            existing_wl.adviser_priority = "high"
                     self.audit.append(
                         occurred_at=now,
                         actor_ref=self.users[user_id].student_ref,
@@ -839,7 +836,9 @@ class MeanwhileStore:
             "mood": mood,
             "tier": self.waitlist[user_id].tier,
             "sla_task": sla_task,
-            "intelligence": analyze_student_text(note_text or "", user_checkins, current_mood=mood),
+            "intelligence": self._student_intelligence_payload(
+                analyze_student_text(note_text or "", user_checkins, current_mood=mood)
+            ),
         }
 
     def release_slot_and_offer(self, slot_id: str | None = None, cascade_depth: int = 1) -> dict[str, Any]:

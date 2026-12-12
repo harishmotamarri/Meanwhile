@@ -6,13 +6,6 @@ interface IntelligenceSummaryProps {
 }
 
 export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
-  const riskTone =
-    result.riskAssessment.level === 'critical' || result.riskAssessment.level === 'high'
-      ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-      : result.riskAssessment.level === 'medium'
-        ? 'border-[#f3d28b] bg-[#fffbeb] text-[#92400e]'
-        : 'border-[#cfe4dc] bg-[#f0f8f5] text-[#164b3e]';
-
   return (
     <section
       aria-labelledby="intelligence-heading"
@@ -24,27 +17,6 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
       <p className="mt-1 text-xs leading-relaxed text-[#52655e]">
         {STRINGS.intelligence.disclaimer}
       </p>
-      <div className={`mt-3 rounded-lg border px-3.5 py-3 ${riskTone}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold">{STRINGS.intelligence.riskLevel}</p>
-          <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold">
-            {STRINGS.intelligence.riskLevels[result.riskAssessment.level]}
-          </span>
-        </div>
-        <p className="mt-1 text-xs font-semibold">
-          {STRINGS.intelligence.riskPriorities[result.riskAssessment.priority]}
-        </p>
-        <p className="mt-1 text-xs leading-relaxed">
-          {result.riskAssessment.basis
-            .map(
-              (basis) =>
-                STRINGS.intelligence.riskBasis[
-                  basis as keyof typeof STRINGS.intelligence.riskBasis
-                ] ?? basis,
-            )
-            .join(' · ')}
-        </p>
-      </div>
       <div className="mt-3 rounded-lg border border-[#d8e5e0] bg-white px-3.5 py-3">
         <p className="text-xs font-semibold text-[#52655e]">{STRINGS.intelligence.supportStatus}</p>
         <p className="mt-1 text-sm font-semibold text-[#132620]">
