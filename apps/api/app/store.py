@@ -9,6 +9,11 @@ from typing import Any
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
 from app.intelligence import analyze_student_text, analyze_student_text_with_groq
+from app.prioritization import (
+    StudentPriorityEvaluation,
+    compute_student_fingerprint,
+    evaluate_student_priority,
+)
 from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.sn_adapter import SnAdapter
 from app.splitter import (
@@ -65,6 +70,8 @@ class RequestRec:
     risk_level: str = "low"
     risk_priority: str = "standard"
     risk_basis: list[str] = field(default_factory=list)
+    availability_shared: bool = False
+    scheduling_note: str | None = None
 
 
 @dataclass
@@ -192,12 +199,14 @@ class MeanwhileStore:
         self.shares: dict[str, ShareRec] = {}
         self.waitlist: dict[str, WaitlistEntryRec] = {}
         self.availability: dict[str, dict[tuple[int, str], bool]] = {}
+        self.scheduling_notes: dict[str, str] = {}
         self.slots: dict[str, SlotRec] = {}
         self.offers: dict[str, OfferRec] = {}
         self.checkins: list[CheckinRec] = []
         self.briefs: dict[str, BriefRec] = {}
         self.notifications: list[NotificationRec] = []
         self.support_items: list[SupportItemRec] = []
+        self._priority_cache: dict[str, StudentPriorityEvaluation] = {}
 
         self.seed()
 
@@ -214,12 +223,14 @@ class MeanwhileStore:
             self.shares.clear()
             self.waitlist.clear()
             self.availability.clear()
+            self.scheduling_notes.clear()
             self.slots.clear()
             self.offers.clear()
             self.checkins.clear()
             self.briefs.clear()
             self.notifications.clear()
             self.support_items.clear()
+            self._priority_cache.clear()
 
             seeded_users = [
                 UserRec(
@@ -589,6 +600,7 @@ class MeanwhileStore:
                 entity_id="seed-v1",
                 metadata={"students": len(self.users), "slots": len(self.slots)},
             )
+            self.recalculate_all_priorities(force=True)
 
     def _add_notification(self, user_id: str, kind: str, title: str, body: str) -> NotificationRec:
         rec = NotificationRec(
@@ -642,7 +654,14 @@ class MeanwhileStore:
             now=now,
         )
 
-    async def create_request(self, user_id: str, raw_text: str) -> dict[str, Any]:
+    async def create_request(
+        self,
+        user_id: str,
+        raw_text: str,
+        *,
+        availability_blocks: list[dict[str, Any]] | None = None,
+        scheduling_note: str | None = None,
+    ) -> dict[str, Any]:
         now = self.clock.now()
         safety = evaluate_safety(raw_text)
         with self._lock:
@@ -679,6 +698,9 @@ class MeanwhileStore:
                 user_id=user_id, source="intake", entity_id=req_id, now=now
             )
             with self._lock:
+                eval_rec = self._recalculate_student_priority(user_id, now=now)
+                if eval_rec is not None:
+                    intelligence["priorityScore"] = eval_rec.score
                 self.audit.append(
                     occurred_at=now,
                     actor_ref=self.users[user_id].student_ref,
@@ -707,6 +729,32 @@ class MeanwhileStore:
 
         with self._lock:
             req_id = str(uuid.uuid4())
+            clean_note = (scheduling_note or "").strip()[:200] or None
+            has_selected_availability = False
+            if availability_blocks is not None:
+                grid = self.availability[user_id]
+                for item in availability_blocks:
+                    avail = bool(item["available"])
+                    grid[(int(item["day_of_week"]), str(item["block_code"]))] = avail
+                    if avail:
+                        has_selected_availability = True
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="availability.updated",
+                    entity_type="user",
+                    entity_id=user_id,
+                    metadata={
+                        "selected_count": sum(1 for v in grid.values() if v),
+                        "source": "intake",
+                    },
+                )
+            else:
+                has_selected_availability = any(self.availability.get(user_id, {}).values())
+
+            if clean_note is not None:
+                self.scheduling_notes[user_id] = clean_note
+
             share_ids: list[str] = []
             shares_payload: list[dict[str, Any]] = []
             for need in split_out.needs:
@@ -738,7 +786,12 @@ class MeanwhileStore:
                 risk_level=risk["level"],
                 risk_priority=risk["priority"],
                 risk_basis=risk["basis"],
+                availability_shared=has_selected_availability or bool(clean_note),
+                scheduling_note=clean_note or self.scheduling_notes.get(user_id),
             )
+            eval_rec = self._recalculate_student_priority(user_id, now=now)
+            if eval_rec is not None:
+                intelligence["priorityScore"] = eval_rec.score
             self.audit.append(
                 occurred_at=now,
                 actor_ref=self.users[user_id].student_ref,
@@ -782,6 +835,7 @@ class MeanwhileStore:
                 user_id=user_id, source="approval_edit", entity_id=request_id, now=now
             )
             with self._lock:
+                self._recalculate_student_priority(user_id, now=now)
                 self.audit.append(
                     occurred_at=now,
                     actor_ref=self.users[user_id].student_ref,
@@ -900,8 +954,13 @@ class MeanwhileStore:
                         "student_request_review",
                         f"New student support request · {req.risk_level.title()} risk",
                         (
-                            f"{student_ref} approved a wellbeing summary. "
-                            "Review the new item in the adviser work queue."
+                            f"{student_ref} approved a wellbeing summary"
+                            + (
+                                " and shared appointment availability."
+                                if req.availability_shared
+                                else "."
+                            )
+                            + " Review the new item in the adviser work queue."
                         ),
                     )
 
@@ -978,6 +1037,7 @@ class MeanwhileStore:
             if any(self.shares[sid].status in ("approved", "sent") for sid in req.share_ids):
                 req.status = "approved"
             req.updated_at = now
+            self._recalculate_student_priority(user_id, now=now)
             return {
                 "safety_triggered": False,
                 "request_id": req.id,
@@ -1018,13 +1078,23 @@ class MeanwhileStore:
             ]
 
     def update_availability(
-        self, user_id: str, blocks: list[dict[str, Any]]
+        self,
+        user_id: str,
+        blocks: list[dict[str, Any]],
+        *,
+        scheduling_note: str | None = None,
     ) -> list[dict[str, Any]]:
         now = self.clock.now()
         with self._lock:
             grid = self.availability[user_id]
             for item in blocks:
                 grid[(int(item["day_of_week"]), str(item["block_code"]))] = bool(item["available"])
+            if scheduling_note is not None:
+                clean_note = scheduling_note.strip()[:200]
+                if clean_note:
+                    self.scheduling_notes[user_id] = clean_note
+                else:
+                    self.scheduling_notes.pop(user_id, None)
             self.audit.append(
                 occurred_at=now,
                 actor_ref=self.users[user_id].student_ref,
@@ -1057,6 +1127,7 @@ class MeanwhileStore:
                 user_id=user_id, source="checkin", entity_id=chk_id, now=now
             )
             with self._lock:
+                self._recalculate_student_priority(user_id, now=now)
                 self.audit.append(
                     occurred_at=now,
                     actor_ref=self.users[user_id].student_ref,
@@ -1120,13 +1191,19 @@ class MeanwhileStore:
                 )
 
         user_checkins = [c for c in self.checkins if c.user_id == user_id]
+        eval_rec = self._recalculate_student_priority(user_id, now=now)
+        checkin_intelligence = analyze_student_text(
+            note_text or "", user_checkins, current_mood=mood
+        )
+        if eval_rec is not None:
+            checkin_intelligence["priorityScore"] = eval_rec.score
         return {
             "safety_triggered": False,
             "checkin_id": chk.id,
             "mood": mood,
             "tier": self.waitlist[user_id].tier,
             "sla_task": sla_task,
-            "intelligence": analyze_student_text(note_text or "", user_checkins, current_mood=mood),
+            "intelligence": checkin_intelligence,
         }
 
     def release_slot_and_offer(
@@ -1273,6 +1350,15 @@ class MeanwhileStore:
                 "Session confirmed",
                 f"Your session with {slot.counsellor_label} is confirmed.",
             )
+            student_ref = self.users[user_id].student_ref
+            for u in self.users.values():
+                if u.role == "adviser":
+                    self._add_notification(
+                        u.id,
+                        "slot_offer_accepted",
+                        f"Appointment confirmed · {student_ref}",
+                        f"{student_ref} accepted the offered slot with {slot.counsellor_label}.",
+                    )
             self.audit.append(
                 occurred_at=now,
                 actor_ref=self.users[user_id].student_ref,
@@ -1313,6 +1399,16 @@ class MeanwhileStore:
                 metadata={"slot_id": offer.slot_id, "cascade_depth": offer.cascade_depth},
             )
             slot = self.slots[offer.slot_id]
+            if action == "declined":
+                student_ref = self.users[offer.user_id].student_ref
+                for u in self.users.values():
+                    if u.role == "adviser":
+                        self._add_notification(
+                            u.id,
+                            "slot_offer_declined",
+                            f"Appointment slot declined · {student_ref}",
+                            f"{student_ref} declined the offered slot; slot rescue continues.",
+                        )
             cascade = self._create_offer_locked(slot, now, offer.cascade_depth + 1)
             return {"ok": True, "action": action, "cascade": cascade}
 
@@ -1454,6 +1550,7 @@ class MeanwhileStore:
                 entity_id=user_id,
                 metadata={"has_reason": bool(reason)},
             )
+            self._recalculate_student_priority(user_id, now=now)
             return {"withdrawn": True, "withdrawn_at": now.isoformat()}
 
     async def handle_declined_share(self, share_id: str, decline_reason: str) -> dict[str, Any]:
@@ -1505,7 +1602,108 @@ class MeanwhileStore:
             sla_due_at=sla_due,
             now=now,
         )
+        self._recalculate_student_priority(uid, now=now)
         return serialized
+
+    def _eligible_student_ids(self) -> list[str]:
+        active_ids: set[str] = set()
+        for r in self.requests.values():
+            active_ids.add(r.user_id)
+        for uid in self.waitlist:
+            active_ids.add(uid)
+        for c in self.checkins:
+            active_ids.add(c.user_id)
+        for t in self.sn.tasks:
+            uid = t.get("user_id")
+            if uid:
+                active_ids.add(str(uid))
+            elif t.get("student_ref") in self.users_by_ref:
+                active_ids.add(self.users_by_ref[str(t["student_ref"])].id)
+        return [
+            uid for uid in active_ids if uid in self.users and self.users[uid].role == "student"
+        ]
+
+    def _recalculate_student_priority(
+        self,
+        user_id: str,
+        *,
+        now: datetime | None = None,
+        force: bool = False,
+    ) -> StudentPriorityEvaluation | None:
+        current_now = now or self.clock.now()
+        with self._lock:
+            user = self.users.get(user_id)
+            if not user or user.role != "student":
+                return None
+            reqs = [r for r in self.requests.values() if r.user_id == user_id]
+            shares = [s for s in self.shares.values() if s.user_id == user_id]
+            wl = self.waitlist.get(user_id)
+            checkins = [c for c in self.checkins if c.user_id == user_id]
+            tasks = [
+                t
+                for t in self.sn.tasks
+                if t.get("user_id") == user_id or t.get("student_ref") == user.student_ref
+            ]
+            if not force:
+                cached = self._priority_cache.get(user_id)
+                fp = compute_student_fingerprint(
+                    user=user,
+                    requests=reqs,
+                    shares=shares,
+                    waitlist=wl,
+                    checkins=checkins,
+                    tasks=tasks,
+                    now=current_now,
+                )
+                if cached is not None and cached.fingerprint == fp:
+                    return cached
+
+            evaluation = evaluate_student_priority(
+                user=user,
+                requests=reqs,
+                shares=shares,
+                waitlist=wl,
+                checkins=checkins,
+                tasks=tasks,
+                now=current_now,
+            )
+            self._priority_cache[user_id] = evaluation
+            return evaluation
+
+    def recalculate_all_priorities(self, *, force: bool = False) -> int:
+        now = self.clock.now()
+        with self._lock:
+            student_ids = self._eligible_student_ids()
+            updated_count = 0
+            for uid in student_ids:
+                prev = self._priority_cache.get(uid)
+                nxt = self._recalculate_student_priority(uid, now=now, force=force)
+                if nxt is not None and (
+                    force or prev is None or prev.fingerprint != nxt.fingerprint
+                ):
+                    updated_count += 1
+            return updated_count
+
+    def refresh_adviser_priorities(
+        self, adviser_ref: str, category: str | None = None
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            evaluated_count = self.recalculate_all_priorities(force=True)
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.priorities_refreshed",
+                entity_type="adviser_queue",
+                entity_id="priorities",
+                metadata={"evaluated_count": evaluated_count},
+            )
+            queue = self.get_adviser_queue(category)
+            return {
+                **queue,
+                "refreshed_at": now.isoformat(),
+                "evaluated_count": evaluated_count,
+            }
 
     def get_adviser_queue(self, category: str | None = None) -> dict[str, Any]:
         now = self.clock.now()
@@ -1517,16 +1715,41 @@ class MeanwhileStore:
             due_dt = datetime.fromisoformat(str(task["sla_due_at"]).replace("Z", "+00:00"))
             return due_dt <= now
 
+        def task_user_id(task: dict[str, Any]) -> str | None:
+            if task.get("user_id"):
+                return str(task["user_id"])
+            ref = task.get("student_ref")
+            if ref and ref in self.users_by_ref:
+                return self.users_by_ref[str(ref)].id
+            return None
+
         with self._lock:
-            all_tasks = sorted(
-                self.sn.tasks,
-                key=lambda t: (
-                    1 if t.get("status") == "resolved" else 0,
+            self.recalculate_all_priorities(force=False)
+
+            def task_sort_key(t: dict[str, Any]) -> tuple[int, int, int, int, int, str]:
+                is_resolved = 1 if t.get("status") == "resolved" else 0
+                is_critical_open = (
+                    0
+                    if is_resolved == 0
+                    and (
+                        t.get("priority") == "critical_p1" or t.get("category") == "critical_alert"
+                    )
+                    else 1
+                )
+                overdue_rank = 0 if is_overdue(t) else 1
+                uid = task_user_id(t)
+                eval_rec = self._priority_cache.get(uid) if uid else None
+                neg_score = -(eval_rec.score if eval_rec else 0)
+                return (
+                    is_resolved,
+                    is_critical_open,
                     priority_rank.get(str(t.get("priority", "standard")), 2),
-                    0 if is_overdue(t) else 1,
+                    overdue_rank,
+                    neg_score,
                     str(t.get("created_at", "")),
-                ),
-            )
+                )
+
+            all_tasks = sorted(self.sn.tasks, key=task_sort_key)
 
             def matches(task: dict[str, Any]) -> bool:
                 if not category or category == "all":
@@ -1563,6 +1786,7 @@ class MeanwhileStore:
                     else self.users_by_ref.get(t["student_ref"])
                 )
                 wl = self.waitlist.get(user.id) if user else None
+                eval_rec = self._priority_cache.get(user.id) if user else None
                 enriched_tasks.append(
                     {
                         **t,
@@ -1574,6 +1798,8 @@ class MeanwhileStore:
                             if t.get("request_id") in self.requests
                             else ("critical" if t.get("category") == "critical_alert" else None)
                         ),
+                        "priority_tier": eval_rec.tier if eval_rec else "standard",
+                        "priority_signals": list(eval_rec.signals) if eval_rec else [],
                     }
                 )
 
@@ -1601,6 +1827,7 @@ class MeanwhileStore:
                     continue
                 user = self.users.get(r.user_id)
                 wl = self.waitlist.get(r.user_id)
+                eval_rec = self._priority_cache.get(r.user_id)
                 shares = [self.shares[sid] for sid in r.share_ids if sid in self.shares]
                 wb = next(
                     (
@@ -1623,6 +1850,8 @@ class MeanwhileStore:
                         "waitlist_status": wl.status if wl else "not_joined",
                         "priority": wl.adviser_priority if wl else "standard",
                         "risk_level": r.risk_level,
+                        "priority_tier": eval_rec.tier if eval_rec else "standard",
+                        "priority_signals": list(eval_rec.signals) if eval_rec else [],
                         "last_checkin_mood": wl.last_checkin_mood if wl else None,
                         "submitted_at": r.created_at.isoformat(),
                         "approved_summary": wb.approved_text or "",
@@ -1632,7 +1861,15 @@ class MeanwhileStore:
 
             review_requests.sort(
                 key=lambda request: (
+                    1 if request["status"] == "resolved" else 0,
+                    0 if request["risk_level"] == "critical" else 1,
                     priority_rank.get(str(request["priority"]), 2),
+                    -(
+                        self._priority_cache[self.users_by_ref[request["student_ref"]].id].score
+                        if request["student_ref"] in self.users_by_ref
+                        and self.users_by_ref[request["student_ref"]].id in self._priority_cache
+                        else 0
+                    ),
                     str(request["submitted_at"]),
                 )
             )
@@ -1651,6 +1888,7 @@ class MeanwhileStore:
                 raise KeyError("request_not_found")
             user = self.users[req.user_id]
             wl = self.waitlist.get(req.user_id)
+            eval_rec = self._recalculate_student_priority(req.user_id)
             all_shares = [self.shares[sid] for sid in req.share_ids if sid in self.shares]
             visible_shares = [
                 {
@@ -1695,6 +1933,34 @@ class MeanwhileStore:
             prioritize_recommended = bool(
                 (wl and wl.worse_flag) or req.risk_level in ("high", "critical")
             )
+            has_consented_share = any(
+                s.status in ("approved", "sent", "clarification_requested")
+                and s.recipient_code != "other"
+                for s in all_shares
+            )
+            user_grid = self.availability.get(user.id, {})
+            selected_blocks = [
+                {"day_of_week": d, "block_code": b, "available": True}
+                for d in range(1, 6)
+                for b in ("morning", "midday", "afternoon")
+                if user_grid.get((d, b), False)
+            ]
+            matching_open_slots = [
+                self._serialize_slot(s)
+                for s in sorted(self.slots.values(), key=lambda x: x.starts_at)
+                if s.status in ("open", "released")
+                and user_grid.get((s.day_of_week, s.block_code), False)
+            ]
+            availability_payload = (
+                {
+                    "timezone": "Asia/Kolkata",
+                    "blocks": selected_blocks,
+                    "scheduling_note": req.scheduling_note or self.scheduling_notes.get(user.id),
+                    "matching_open_slots": matching_open_slots,
+                }
+                if has_consented_share
+                else None
+            )
             return {
                 "request_id": req.id,
                 "status": req.status,
@@ -1705,6 +1971,9 @@ class MeanwhileStore:
                     "priority": req.risk_priority,
                     "basis": req.risk_basis,
                 },
+                "priority_tier": eval_rec.tier if eval_rec else "standard",
+                "priority_signals": list(eval_rec.signals) if eval_rec else [],
+                "availability": availability_payload,
                 "student": {
                     "student_ref": user.student_ref,
                     "display_name": user.display_name,
@@ -1855,6 +2124,7 @@ class MeanwhileStore:
             wb_sys_id = wb_share.sn_sys_id
             wl_status = wl.status
             wl_priority = wl.adviser_priority
+            self._recalculate_student_priority(req.user_id, now=now)
 
         await self.sn.update_request_record(
             wb_sys_id,
@@ -1919,6 +2189,7 @@ class MeanwhileStore:
             wb_sys_id = wb_share.sn_sys_id if wb_share else None
             wl_status = wl.status
             wl_prio = wl.adviser_priority
+            self._recalculate_student_priority(req.user_id, now=now)
 
         await self.sn.update_request_record(
             wb_sys_id, priority=wl_prio, internal_adviser_note=internal_notes
@@ -1996,6 +2267,7 @@ class MeanwhileStore:
             )
             wb_sys_id = wb_share.sn_sys_id
             serialized_share = self._serialize_share(wb_share)
+            self._recalculate_student_priority(req.user_id, now=now)
 
         await self.sn.update_request_record(
             wb_sys_id,
@@ -2088,6 +2360,12 @@ class MeanwhileStore:
                     "has_note": bool(next_notes),
                 },
             )
+            task_user_id = updated.get("user_id")
+            if not task_user_id and updated.get("student_ref"):
+                mapped_user = self.users_by_ref.get(str(updated["student_ref"]))
+                task_user_id = mapped_user.id if mapped_user else None
+            if task_user_id:
+                self._recalculate_student_priority(str(task_user_id), now=now)
             return updated
 
     def list_slots(self) -> list[dict[str, Any]]:
@@ -2116,6 +2394,14 @@ class MeanwhileStore:
             raise ValueError("invalid_slot")
         now = self.clock.now()
         with self._lock:
+            normalized_label = counsellor_label.strip().casefold()
+            for existing in self.slots.values():
+                if (
+                    existing.counsellor_label.strip().casefold() == normalized_label
+                    and existing.starts_at < end_dt
+                    and start_dt < existing.ends_at
+                ):
+                    raise ValueError("slot_conflict")
             slot = SlotRec(
                 id=str(uuid.uuid4()),
                 counsellor_label=counsellor_label.strip(),
@@ -2162,6 +2448,15 @@ class MeanwhileStore:
                 raise KeyError("slot_not_found")
             if slot.status in ("held", "booked"):
                 raise ValueError("slot_not_editable")
+            normalized_label = counsellor_label.strip().casefold()
+            for existing in self.slots.values():
+                if (
+                    existing.id != slot_id
+                    and existing.counsellor_label.strip().casefold() == normalized_label
+                    and existing.starts_at < end_dt
+                    and start_dt < existing.ends_at
+                ):
+                    raise ValueError("slot_conflict")
             slot.counsellor_label = counsellor_label.strip()
             slot.starts_at = start_dt
             slot.ends_at = end_dt
@@ -2194,6 +2489,213 @@ class MeanwhileStore:
                 entity_id=slot_id,
                 metadata={},
             )
+
+    def get_adviser_availability_overview(self) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            self.recalculate_all_priorities(force=False)
+            eligible_students: list[dict[str, Any]] = []
+            overlap_map: dict[tuple[int, str], list[str]] = {
+                (d, b): [] for d in range(1, 6) for b in ("morning", "midday", "afternoon")
+            }
+
+            for u in self.users.values():
+                if u.role != "student":
+                    continue
+                reqs = [
+                    r
+                    for r in self.requests.values()
+                    if r.user_id == u.id and not r.safety_flagged and r.status != "resolved"
+                ]
+                consented = any(
+                    self.shares[sid].status in ("approved", "sent", "clarification_requested")
+                    and self.shares[sid].recipient_code != "other"
+                    for r in reqs
+                    for sid in r.share_ids
+                    if sid in self.shares
+                )
+                wl = self.waitlist.get(u.id)
+                if not consented and not (
+                    wl and wl.status in ("awaiting_approval", "waiting", "offered", "booked")
+                ):
+                    continue
+
+                grid = self.availability.get(u.id, {})
+                selected = [
+                    {"day_of_week": d, "block_code": b}
+                    for d in range(1, 6)
+                    for b in ("morning", "midday", "afternoon")
+                    if grid.get((d, b), False)
+                ]
+                if wl is None or wl.status in ("awaiting_approval", "waiting"):
+                    for cell in selected:
+                        overlap_map[(cell["day_of_week"], cell["block_code"])].append(u.student_ref)
+
+                latest_req = max(reqs, key=lambda r: r.updated_at, default=None)
+                eval_rec = self._priority_cache.get(u.id)
+                eligible_students.append(
+                    {
+                        "student_ref": u.student_ref,
+                        "display_name": u.display_name,
+                        "waitlist_status": wl.status if wl else "not_joined",
+                        "priority_tier": eval_rec.tier if eval_rec else "standard",
+                        "priority_signals": list(eval_rec.signals) if eval_rec else [],
+                        "request_id": latest_req.id if latest_req else None,
+                        "scheduling_note": (
+                            (latest_req.scheduling_note if latest_req else None)
+                            or self.scheduling_notes.get(u.id)
+                        ),
+                        "blocks": selected,
+                    }
+                )
+
+            overlaps = [
+                {
+                    "day_of_week": d,
+                    "block_code": b,
+                    "count": len(refs),
+                    "student_refs": refs,
+                }
+                for d in range(1, 6)
+                for b in ("morning", "midday", "afternoon")
+                if (refs := overlap_map[(d, b)])
+            ]
+
+            slots_payload: list[dict[str, Any]] = []
+            for s in sorted(self.slots.values(), key=lambda x: x.starts_at):
+                held_ref = (
+                    self.users[s.held_by_user_id].student_ref
+                    if s.held_by_user_id and s.held_by_user_id in self.users
+                    else None
+                )
+                booked_ref = (
+                    self.users[s.booked_by_user_id].student_ref
+                    if s.booked_by_user_id and s.booked_by_user_id in self.users
+                    else None
+                )
+                matching_refs = overlap_map.get((s.day_of_week, s.block_code), [])
+                slots_payload.append(
+                    {
+                        **self._serialize_slot(s),
+                        "held_by_student_ref": held_ref,
+                        "booked_by_student_ref": booked_ref,
+                        "matching_student_refs": matching_refs,
+                    }
+                )
+
+            offers_payload: list[dict[str, Any]] = []
+            for o in sorted(self.offers.values(), key=lambda x: x.offered_at, reverse=True)[:25]:
+                slot = self.slots.get(o.slot_id)
+                student = self.users.get(o.user_id)
+                offers_payload.append(
+                    {
+                        "id": o.id,
+                        "slot_id": o.slot_id,
+                        "counsellor_label": slot.counsellor_label if slot else "",
+                        "starts_at": slot.starts_at.isoformat() if slot else None,
+                        "student_ref": student.student_ref if student else "",
+                        "display_name": student.display_name if student else "",
+                        "status": o.status,
+                        "cascade_depth": o.cascade_depth,
+                        "offered_at": o.offered_at.isoformat(),
+                        "expires_at": o.expires_at.isoformat(),
+                        "responded_at": o.responded_at.isoformat() if o.responded_at else None,
+                    }
+                )
+
+            return {
+                "timezone": "Asia/Kolkata",
+                "now_utc": now.isoformat(),
+                "students": eligible_students,
+                "overlaps": overlaps,
+                "slots": slots_payload,
+                "offers": offers_payload,
+            }
+
+    def offer_slot_to_student(
+        self,
+        *,
+        adviser_ref: str,
+        slot_id: str,
+        student_ref: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            slot = self.slots.get(slot_id)
+            if not slot:
+                raise KeyError("slot_not_found")
+            if slot.status not in ("open", "released"):
+                raise ValueError("slot_not_available")
+
+            target_user: UserRec | None = None
+            if student_ref:
+                target_user = self.users_by_ref.get(student_ref)
+            elif request_id:
+                req = self.requests.get(request_id)
+                if req:
+                    target_user = self.users.get(req.user_id)
+            if not target_user or target_user.role != "student":
+                raise KeyError("student_not_found")
+
+            wl = self.waitlist.get(target_user.id)
+            if not wl or wl.status == "awaiting_approval":
+                raise ValueError("waitlist_approval_required")
+            if wl.status != "waiting":
+                raise ValueError("student_not_waiting")
+
+            if any(
+                o.user_id == target_user.id and o.status == "pending" for o in self.offers.values()
+            ):
+                raise ValueError("student_already_has_pending_offer")
+
+            offer_id = str(uuid.uuid4())
+            ttl = self.clock.offer_ttl_seconds()
+            offer = OfferRec(
+                id=offer_id,
+                slot_id=slot.id,
+                user_id=target_user.id,
+                waitlist_entry_id=wl.id,
+                cascade_depth=1,
+                status="pending",
+                offered_at=now,
+                expires_at=now + timedelta(seconds=ttl),
+            )
+            self.offers[offer_id] = offer
+            slot.status = "held"
+            slot.held_by_user_id = target_user.id
+            wl.status = "offered"
+
+            matches_availability = self.availability.get(target_user.id, {}).get(
+                (slot.day_of_week, slot.block_code), False
+            )
+            self._add_notification(
+                target_user.id,
+                "slot_offer",
+                "An appointment slot is ready for your confirmation",
+                "An adviser selected a session slot for you. Please accept or decline before it expires.",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.slot_offered",
+                entity_type="offer",
+                entity_id=offer.id,
+                metadata={
+                    "slot_id": slot.id,
+                    "student_ref": target_user.student_ref,
+                    "matches_availability": matches_availability,
+                },
+            )
+            self._recalculate_student_priority(target_user.id, now=now)
+            return {
+                "created": True,
+                "offer_id": offer.id,
+                "slot_id": slot.id,
+                "student_ref": target_user.student_ref,
+                "expires_at": offer.expires_at.isoformat(),
+                "matches_availability": matches_availability,
+            }
 
     def create_support_item(
         self,
@@ -2452,6 +2954,7 @@ class MeanwhileStore:
         if self.waitlist[priya.id].adviser_priority != "high":
             await self.set_priority_by_adviser("ADV-MEERA-S", priya_request_id, "high")
 
+        self.recalculate_all_priorities(force=True)
         return self.get_adviser_queue()
 
     def _serialize_slot(self, s: SlotRec) -> dict[str, Any]:

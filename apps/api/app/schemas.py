@@ -11,6 +11,8 @@ class MockLoginRequest(BaseModel):
 
 class CreateRequestInput(BaseModel):
     raw_text: str = Field(min_length=20, max_length=2000)
+    availability_blocks: list[AvailabilitySlotInput] | None = Field(default=None, max_length=15)
+    scheduling_note: str | None = Field(default=None, max_length=200)
 
 
 class ShareApprovalDecision(BaseModel):
@@ -31,6 +33,7 @@ class AvailabilitySlotInput(BaseModel):
 
 class AvailabilityUpdateInput(BaseModel):
     blocks: list[AvailabilitySlotInput] = Field(min_length=1, max_length=15)
+    scheduling_note: str | None = Field(default=None, max_length=200)
 
 
 class CheckinInput(BaseModel):
@@ -94,6 +97,11 @@ class AdviserSlotInput(BaseModel):
     ends_at: str
     day_of_week: int = Field(ge=1, le=5)
     block_code: Literal["morning", "midday", "afternoon"]
+
+
+class AdviserSlotOfferInput(BaseModel):
+    student_ref: str | None = Field(default=None, min_length=3, max_length=40)
+    request_id: str | None = None
 
 
 class AdviserSupportItemInput(BaseModel):

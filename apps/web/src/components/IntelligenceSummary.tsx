@@ -27,9 +27,16 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
       <div className={`mt-3 rounded-lg border px-3.5 py-3 ${riskTone}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold">{STRINGS.intelligence.riskLevel}</p>
-          <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold">
-            {STRINGS.intelligence.riskLevels[result.riskAssessment.level]}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold">
+              {STRINGS.intelligence.riskLevels[result.riskAssessment.level]}
+            </span>
+            {typeof result.priorityScore === 'number' && (
+              <span className="font-mono-num rounded-full bg-white/80 px-2.5 py-1 text-xs font-bold">
+                {STRINGS.intelligence.priorityScoreLabel}: {result.priorityScore} / 100
+              </span>
+            )}
+          </div>
         </div>
         <p className="mt-1 text-xs font-semibold">
           {STRINGS.intelligence.riskPriorities[result.riskAssessment.priority]}

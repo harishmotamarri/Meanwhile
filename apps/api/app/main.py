@@ -24,6 +24,7 @@ from app.schemas import (
     AdviserOfferResourceInput,
     AdviserPriorityInput,
     AdviserSlotInput,
+    AdviserSlotOfferInput,
     AdviserSupportItemInput,
     AdviserTaskUpdateInput,
     ApprovalRequestInput,
@@ -228,7 +229,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: CreateRequestInput, claims: dict[str, Any] = Depends(get_current_user)
     ) -> dict[str, Any]:
         try:
-            return await store.create_request(claims["sub"], body.raw_text)
+            return await store.create_request(
+                claims["sub"],
+                body.raw_text,
+                availability_blocks=(
+                    [b.model_dump() for b in body.availability_blocks]
+                    if body.availability_blocks is not None
+                    else None
+                ),
+                scheduling_note=body.scheduling_note,
+            )
         except GroqUnavailableError as exc:
             raise HTTPException(
                 status_code=502,
@@ -326,14 +336,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_availability(
         claims: dict[str, Any] = Depends(get_current_user),
     ) -> dict[str, Any]:
-        return {"timezone": "Asia/Kolkata", "blocks": store.get_availability(claims["sub"])}
+        return {
+            "timezone": "Asia/Kolkata",
+            "blocks": store.get_availability(claims["sub"]),
+            "scheduling_note": store.scheduling_notes.get(claims["sub"]),
+        }
 
     @app.put("/api/availability")
     async def put_availability(
         body: AvailabilityUpdateInput, claims: dict[str, Any] = Depends(get_current_user)
     ) -> dict[str, Any]:
-        blocks = store.update_availability(claims["sub"], [b.model_dump() for b in body.blocks])
-        return {"timezone": "Asia/Kolkata", "blocks": blocks}
+        blocks = store.update_availability(
+            claims["sub"],
+            [b.model_dump() for b in body.blocks],
+            scheduling_note=body.scheduling_note,
+        )
+        return {
+            "timezone": "Asia/Kolkata",
+            "blocks": blocks,
+            "scheduling_note": store.scheduling_notes.get(claims["sub"]),
+        }
 
     @app.post("/api/checkins")
     async def create_checkin(
@@ -558,6 +580,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         return store.get_adviser_queue(category)
 
+    @app.post("/api/adviser/priorities/refresh")
+    async def adviser_refresh_priorities(
+        category: str | None = None,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.refresh_adviser_priorities(claims["student_ref"], category)
+
     @app.get("/api/adviser/requests/{request_id}")
     async def adviser_request_detail(
         request_id: str,
@@ -624,7 +653,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             return {"slot": slot}
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            code = str(exc)
+            raise HTTPException(
+                status_code=409 if code == "slot_conflict" else 422, detail=code
+            ) from exc
 
     @app.put("/api/adviser/slots/{slot_id}")
     async def adviser_update_slot(
@@ -648,7 +680,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             code = str(exc)
             raise HTTPException(
-                status_code=409 if code == "slot_not_editable" else 422, detail=code
+                status_code=409 if code in ("slot_not_editable", "slot_conflict") else 422,
+                detail=code,
             ) from exc
 
     @app.delete("/api/adviser/slots/{slot_id}")
@@ -663,6 +696,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/adviser/availability-overview")
+    async def adviser_availability_overview(
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.get_adviser_availability_overview()
+
+    @app.post("/api/adviser/slots/{slot_id}/offer")
+    async def adviser_offer_slot(
+        slot_id: str,
+        body: AdviserSlotOfferInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.offer_slot_to_student(
+                adviser_ref=claims["student_ref"],
+                slot_id=slot_id,
+                student_ref=body.student_ref,
+                request_id=body.request_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            code = str(exc)
+            status_code = (
+                409 if code in ("slot_not_available", "student_already_has_pending_offer") else 422
+            )
+            raise HTTPException(status_code=status_code, detail=code) from exc
 
     @app.post("/api/adviser/support-items", status_code=status.HTTP_201_CREATED)
     async def adviser_create_support_item(
@@ -743,7 +804,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            code = str(exc)
+            raise HTTPException(
+                status_code=409 if code == "slot_conflict" else 422, detail=code
+            ) from exc
 
     @app.post("/api/adviser/tasks/{task_id}/update")
     async def adviser_update_task(
@@ -765,12 +829,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            code = str(exc)
+            raise HTTPException(
+                status_code=409 if code == "slot_conflict" else 422, detail=code
+            ) from exc
 
     # --- Demo Console Adviser simulator endpoints ---
     @app.get("/api/demo/adviser/queue", dependencies=[Depends(require_demo_access)])
     async def demo_adviser_queue(category: str | None = None) -> dict[str, Any]:
         return store.get_adviser_queue(category)
+
+    @app.post("/api/demo/adviser/priorities/refresh", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_refresh_priorities(category: str | None = None) -> dict[str, Any]:
+        return store.refresh_adviser_priorities("ADV-DEMO", category)
 
     @app.get("/api/demo/adviser/requests/{request_id}", dependencies=[Depends(require_demo_access)])
     async def demo_adviser_request_detail(request_id: str) -> dict[str, Any]:
@@ -821,7 +892,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            code = str(exc)
+            raise HTTPException(
+                status_code=409 if code == "slot_conflict" else 422, detail=code
+            ) from exc
 
     @app.post("/api/demo/adviser/set-priority", dependencies=[Depends(require_demo_access)])
     async def demo_adviser_set_priority(body: DemoSetPriorityInput) -> dict[str, Any]:

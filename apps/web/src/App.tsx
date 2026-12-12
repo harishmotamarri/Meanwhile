@@ -251,10 +251,14 @@ export default function App() {
     navigate('/');
   };
 
-  const handleSubmitIntake = async (rawText: string) => {
+  const handleSubmitIntake = async (
+    rawText: string,
+    availabilityBlocks?: AvailabilityCell[],
+    schedulingNote?: string,
+  ) => {
     setErrorMsg(null);
     try {
-      const res = await api.createRequest(rawText);
+      const res = await api.createRequest(rawText, availabilityBlocks, schedulingNote);
       if (res.safety_triggered) {
         setUrgentIntelligence(res.intelligence ?? null);
         navigate('/urgent');
@@ -439,7 +443,11 @@ export default function App() {
             <AdviserWorkspacePage user={user} />
           </Suspense>
         ) : route === '/intake' ? (
-          <IntakePage onSubmitIntake={handleSubmitIntake} errorMsg={errorMsg} />
+          <IntakePage
+            initialAvailability={availability}
+            onSubmitIntake={handleSubmitIntake}
+            errorMsg={errorMsg}
+          />
         ) : route === '/consent' && draftRequest ? (
           <ConsentPage
             key={`${draftRequest.requestId}:${draftRequest.shares.map((s) => `${s.status}:${s.clarification_note ?? ''}`).join(',')}`}

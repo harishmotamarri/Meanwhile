@@ -32,6 +32,7 @@ export interface IntelligenceResult {
     basis: string[];
     method: 'local_rules';
   };
+  priorityScore?: number;
   analysisProvider: 'groq' | 'local_demo' | 'local_fallback' | 'local_safety';
   analysisWarning: string | null;
   explanation: string;
@@ -129,6 +130,7 @@ export interface BriefItem {
 export interface AvailabilityResponse {
   timezone: string;
   blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+  scheduling_note?: string | null;
 }
 
 export interface DemoStateResponse {
@@ -175,6 +177,7 @@ export interface AuditLogEntry {
 export type AdviserTaskCategory =
   'waitlist_review' | 'worse_checkin' | 'critical_alert' | 'dept_followup';
 export type AdviserTaskPriority = 'critical_p1' | 'high' | 'standard';
+export type PriorityTier = 'critical' | 'urgent' | 'elevated' | 'standard';
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 export type AdviserTaskStatus = 'open' | 'in_progress' | 'awaiting_clarification' | 'resolved';
 
@@ -205,6 +208,22 @@ export interface AdviserTask {
   waitlist_status: string;
   last_checkin_mood: string | null;
   risk_level: RiskLevel | null;
+  priority_tier?: PriorityTier;
+  priority_signals?: string[];
+  availability?: {
+    timezone: string;
+    blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+    scheduling_note: string | null;
+    matching_open_slots: Array<{
+      id: string;
+      counsellor_label: string;
+      starts_at: string;
+      ends_at: string;
+      day_of_week: number;
+      block_code: BlockCode;
+      status: string;
+    }>;
+  } | null;
 }
 
 export interface AdviserQueueRequestItem {
@@ -216,6 +235,22 @@ export interface AdviserQueueRequestItem {
   waitlist_status: string;
   priority: 'standard' | 'high';
   risk_level: RiskLevel;
+  priority_tier?: PriorityTier;
+  priority_signals?: string[];
+  availability?: {
+    timezone: string;
+    blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+    scheduling_note: string | null;
+    matching_open_slots: Array<{
+      id: string;
+      counsellor_label: string;
+      starts_at: string;
+      ends_at: string;
+      day_of_week: number;
+      block_code: BlockCode;
+      status: string;
+    }>;
+  } | null;
   last_checkin_mood: string | null;
   submitted_at: string;
   approved_summary: string;
@@ -236,6 +271,57 @@ export interface AdviserQueueResponse {
   requests: AdviserQueueRequestItem[];
 }
 
+export interface AdviserRefreshPrioritiesResponse extends AdviserQueueResponse {
+  refreshed_at: string;
+  evaluated_count: number;
+}
+
+export interface AdviserAvailabilityOverview {
+  timezone: string;
+  now_utc: string;
+  students: Array<{
+    student_ref: string;
+    display_name: string;
+    waitlist_status: string;
+    priority_tier: PriorityTier;
+    priority_signals: string[];
+    request_id: string | null;
+    scheduling_note: string | null;
+    blocks: Array<{ day_of_week: number; block_code: BlockCode }>;
+  }>;
+  overlaps: Array<{
+    day_of_week: number;
+    block_code: BlockCode;
+    count: number;
+    student_refs: string[];
+  }>;
+  slots: Array<{
+    id: string;
+    counsellor_label: string;
+    starts_at: string;
+    ends_at: string;
+    day_of_week: number;
+    block_code: BlockCode;
+    status: 'open' | 'held' | 'booked' | 'released';
+    held_by_student_ref: string | null;
+    booked_by_student_ref: string | null;
+    matching_student_refs: string[];
+  }>;
+  offers: Array<{
+    id: string;
+    slot_id: string;
+    counsellor_label: string;
+    starts_at: string | null;
+    student_ref: string;
+    display_name: string;
+    status: 'pending' | 'accepted' | 'declined' | 'expired';
+    cascade_depth: number;
+    offered_at: string;
+    expires_at: string;
+    responded_at: string | null;
+  }>;
+}
+
 export interface AdviserRequestDetail {
   request_id: string;
   status: string;
@@ -246,6 +332,22 @@ export interface AdviserRequestDetail {
     priority: AdviserTaskPriority;
     basis: string[];
   };
+  priority_tier?: PriorityTier;
+  priority_signals?: string[];
+  availability?: {
+    timezone: string;
+    blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+    scheduling_note: string | null;
+    matching_open_slots: Array<{
+      id: string;
+      counsellor_label: string;
+      starts_at: string;
+      ends_at: string;
+      day_of_week: number;
+      block_code: BlockCode;
+      status: string;
+    }>;
+  } | null;
   student: {
     student_ref: string;
     display_name: string;

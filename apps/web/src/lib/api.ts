@@ -1,6 +1,8 @@
 import type {
   ActiveOffer,
+  AdviserAvailabilityOverview,
   AdviserQueueResponse,
+  AdviserRefreshPrioritiesResponse,
   AdviserRequestDetail,
   AdviserTask,
   AdviserTaskPriority,
@@ -130,7 +132,11 @@ export const api = {
 
   getWaitlistMe: () => requestJson<WaitlistMeResponse>('/waitlist/me'),
 
-  createRequest: (rawText: string) =>
+  createRequest: (
+    rawText: string,
+    availabilityBlocks?: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>,
+    schedulingNote?: string,
+  ) =>
     requestJson<{
       safety_triggered: boolean;
       request_id: string;
@@ -140,7 +146,11 @@ export const api = {
       shares?: RequestShare[];
     }>('/requests', {
       method: 'POST',
-      body: JSON.stringify({ raw_text: rawText }),
+      body: JSON.stringify({
+        raw_text: rawText,
+        ...(availabilityBlocks ? { availability_blocks: availabilityBlocks } : {}),
+        ...(schedulingNote?.trim() ? { scheduling_note: schedulingNote.trim() } : {}),
+      }),
     }),
 
   approveRequest: (
@@ -166,10 +176,14 @@ export const api = {
 
   updateAvailability: (
     blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>,
+    schedulingNote?: string,
   ) =>
     requestJson<AvailabilityResponse>('/availability', {
       method: 'PUT',
-      body: JSON.stringify({ blocks }),
+      body: JSON.stringify({
+        blocks,
+        ...(schedulingNote !== undefined ? { scheduling_note: schedulingNote } : {}),
+      }),
     }),
 
   submitCheckin: (mood: 'same' | 'better' | 'worse', noteText?: string) =>
@@ -225,6 +239,25 @@ export const api = {
       method: 'DELETE',
     }),
 
+  adviserAvailabilityOverview: () =>
+    requestJson<AdviserAvailabilityOverview>('/adviser/availability-overview'),
+
+  adviserOfferSlot: (
+    slotId: string,
+    payload: { student_ref?: string; request_id?: string },
+  ) =>
+    requestJson<{
+      created: boolean;
+      offer_id: string;
+      slot_id: string;
+      student_ref: string;
+      expires_at: string;
+      matches_availability: boolean;
+    }>(`/adviser/slots/${encodeURIComponent(slotId)}/offer`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   adviserCreateSupportItem: (item: SupportItemInput) =>
     requestJson<{ item: SupportItem }>('/adviser/support-items', {
       method: 'POST',
@@ -274,6 +307,14 @@ export const api = {
   adviserQueue: (category?: string) =>
     requestJson<AdviserQueueResponse>(
       `/adviser/queue${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+    ),
+
+  adviserRefreshPriorities: (category?: string) =>
+    requestJson<AdviserRefreshPrioritiesResponse>(
+      `/adviser/priorities/refresh${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+      {
+        method: 'POST',
+      },
     ),
 
   adviserRequestDetail: (requestId: string) =>

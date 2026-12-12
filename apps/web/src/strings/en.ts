@@ -143,6 +143,7 @@ export const STRINGS = {
     disclaimer:
       'These are approximate, non-clinical indicators. Risk suggests an adviser queue priority after you approve sharing; it is not a diagnosis or automatic treatment decision.',
     riskLevel: 'Risk level · local review cue',
+    priorityScoreLabel: 'Priority score',
     riskLevels: {
       low: 'Low',
       medium: 'Medium',
@@ -424,9 +425,18 @@ export const STRINGS = {
     notificationReadFailed: 'This adviser notification could not be marked as read.',
     markNotificationRead: 'Mark as read',
     riskLabel: 'Risk',
-    refreshButton: 'Refresh queue',
+    refreshButton: 'Refresh Priorities',
+    refreshingButton: 'Refreshing priorities...',
+    prioritiesRefreshedNotice:
+      'Priorities refreshed using the latest student conversations, check-ins, and follow-ups.',
     searchPlaceholder: 'Filter by student name, ref, or record number...',
-    sortHint: 'Ordered by Critical P1, High priority, overdue SLA, oldest first',
+    sortHint: 'Ordered by Critical P1, priority tier, overdue SLA, and dynamic urgency',
+    priorityTiers: {
+      critical: 'Critical P1',
+      urgent: 'Urgent',
+      elevated: 'Elevated',
+      standard: 'Standard',
+    },
     privacyBanner:
       'Privacy safeguard: only student-approved shares and deterministic trigger metadata appear here. Withheld shares, original raw messages, and private check-in notes remain hidden.',
     metrics: {
