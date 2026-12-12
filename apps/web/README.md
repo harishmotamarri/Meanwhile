@@ -23,7 +23,7 @@ Configure these in `.env` (or `.env.local`) for local development:
 
 - Authentication uses `/api/auth/mock-login` with an explicit in-app banner noting preview sign-in.
 - The JWT Bearer token is retained in browser storage and restored on startup; signing out clears it. The token remains subject to backend expiry.
-- ServiceNow and Groq adapters operate in deterministic mock mode (`SN_MODE=mock`, `GROQ_MODE=mock`) until switched to `live` in `.env`. The interactive frontend demo console has been removed.
+- ServiceNow remains in mock mode by default. Groq uses live mode when `GROQ_API_KEY` is configured; set `GROQ_MODE=mock` only for local demos. Live Groq errors are surfaced instead of being replaced by local heuristic results. The interactive frontend demo console has been removed.
 - The Urgent Help screen (`/urgent`) loads bundled Indian national helplines (`112`, Tele-MANAS `14416` / `1800-891-4416`, KIRAN `1800-599-0019`) with zero network calls.
 
 ## Quality Commands

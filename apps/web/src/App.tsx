@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { SlotOfferModal } from './components/SlotOfferModal';
+import { CheckinPromptModal } from './components/CheckinPromptModal';
 import { KineticGrid } from './components/ui/kinetic-grid';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { usePolling } from './hooks/usePolling';
@@ -60,6 +61,8 @@ export default function App() {
   );
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [activeOffer, setActiveOffer] = useState<ActiveOffer | null>(null);
+  const [checkinPromptForUserId, setCheckinPromptForUserId] = useState<string | null>(null);
+  const [isCheckinPromptOpen, setIsCheckinPromptOpen] = useState(false);
   const [supportItems, setSupportItems] = useState<SupportItem[]>([]);
   const [brief, setBrief] = useState<BriefItem | null>(null);
   const [draftRequest, setDraftRequest] = useState<{
@@ -69,6 +72,8 @@ export default function App() {
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
+  const [showIntelligencePopup, setShowIntelligencePopup] = useState(false);
+  const [urgentIntelligence, setUrgentIntelligence] = useState<IntelligenceResult | null>(null);
 
   const isAdviser = user?.role === 'adviser';
   const isPublicRoute =
@@ -199,6 +204,22 @@ export default function App() {
     pauseWhenHidden: true,
   });
 
+  useEffect(() => {
+    if (
+      !user ||
+      user.role === 'adviser' ||
+      activeOffer ||
+      !waitlist?.entry ||
+      !['waiting', 'offered'].includes(waitlist.entry.status) ||
+      checkinPromptForUserId === user.id
+    ) {
+      return;
+    }
+
+    setCheckinPromptForUserId(user.id);
+    setIsCheckinPromptOpen(true);
+  }, [activeOffer, checkinPromptForUserId, user, waitlist]);
+
   const handleLogin = async (studentRef: string) => {
     setErrorMsg(null);
     try {
@@ -215,6 +236,8 @@ export default function App() {
   const handleSignOut = () => {
     setAuthToken(null);
     setUser(null);
+    setCheckinPromptForUserId(null);
+    setIsCheckinPromptOpen(false);
     setWaitlist(null);
     setAvailability(createEmptyAvailabilityGrid());
     setNotifications([]);
@@ -223,6 +246,8 @@ export default function App() {
     setBrief(null);
     setDraftRequest(null);
     setSessionRestoreError(null);
+    setShowIntelligencePopup(false);
+    setUrgentIntelligence(null);
     navigate('/');
   };
 
@@ -231,14 +256,17 @@ export default function App() {
     try {
       const res = await api.createRequest(rawText);
       if (res.safety_triggered) {
+        setUrgentIntelligence(res.intelligence ?? null);
         navigate('/urgent');
         return;
       }
+      setUrgentIntelligence(null);
       setDraftRequest({
         requestId: res.request_id,
         shares: res.shares ?? [],
         intelligence: res.intelligence,
       });
+      setShowIntelligencePopup(Boolean(res.intelligence));
       await refreshStudentState();
       navigate('/consent');
     } catch (err) {
@@ -274,6 +302,7 @@ export default function App() {
     try {
       await api.deleteRequest(requestId);
       setDraftRequest(null);
+      setShowIntelligencePopup(false);
       await refreshStudentState();
       navigate('/');
     } catch (err) {
@@ -391,7 +420,13 @@ export default function App() {
             </div>
           </section>
         ) : route === '/urgent' ? (
-          <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
+          <UrgentHelpPage
+            intelligence={urgentIntelligence}
+            onReturn={() => {
+              setUrgentIntelligence(null);
+              navigate(isAdviser ? '/adviser' : '/');
+            }}
+          />
         ) : route === '/support' ? (
           <SupportPage items={supportItems} />
         ) : !user ? (
@@ -411,6 +446,9 @@ export default function App() {
             requestId={draftRequest.requestId}
             shares={draftRequest.shares}
             intelligence={draftRequest.intelligence}
+            showIntelligencePopup={showIntelligencePopup}
+            onCloseIntelligencePopup={() => setShowIntelligencePopup(false)}
+            onOpenIntelligencePopup={() => setShowIntelligencePopup(true)}
             onApproveDecisions={handleApproveDecisions}
             onDiscardRequest={handleDiscardRequest}
             onBackHome={() => navigate('/')}
@@ -495,6 +533,25 @@ export default function App() {
           errorMsg={offerErrorMsg}
         />
       )}
+      {user &&
+        !isAdviser &&
+        isCheckinPromptOpen &&
+        !activeOffer &&
+        waitlist?.entry &&
+        ['waiting', 'offered'].includes(waitlist.entry.status) &&
+        route !== '/urgent' && (
+          <CheckinPromptModal
+            isDue={
+              Boolean(waitlist.entry.next_checkin_due_at) &&
+              Date.parse(waitlist.entry.next_checkin_due_at ?? '') <= Date.now()
+            }
+            onCheckin={() => {
+              setIsCheckinPromptOpen(false);
+              navigate('/checkin');
+            }}
+            onDismiss={() => setIsCheckinPromptOpen(false)}
+          />
+        )}
     </div>
   );
 }

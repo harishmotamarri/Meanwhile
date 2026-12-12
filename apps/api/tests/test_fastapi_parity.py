@@ -6,7 +6,7 @@ from app.config import Settings
 from app.main import create_app
 
 
-def _make_client() -> TestClient:
+def _make_client(*, groq_mode: str = "mock", groq_api_key: str = "") -> TestClient:
     cfg = Settings(
         app_env="test",
         timezone="Asia/Kolkata",
@@ -16,9 +16,9 @@ def _make_client() -> TestClient:
         demo_mode=True,
         demo_key="test-demo-key",
         timer_profile="demo",
-        groq_mode="mock",
-        groq_api_key="",
-        groq_model="llama-3.3-70b-versatile",
+        groq_mode=groq_mode,
+        groq_api_key=groq_api_key,
+        groq_model="openai/gpt-oss-120b",
         groq_timeout_seconds=8.0,
         sn_mode="mock",
         sn_instance_url="",
@@ -65,6 +65,23 @@ def test_auth_profiles_and_intelligence() -> None:
     )
     assert chk_res.status_code == 200
     assert chk_res.json()["intelligence"]["supportStatus"]["category"] == "adviser_follow_up"
+
+
+def test_live_groq_failure_is_reported_instead_of_returning_mock_analysis() -> None:
+    client = _make_client(groq_mode="live")
+    headers = _login_headers(client, "STU-AISHA")
+
+    response = client.post(
+        "/api/requests",
+        headers=headers,
+        json={"raw_text": "I need support with my coursework this semester."},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Groq analysis is enabled but no API key is configured."
+    )
+    assert not client.app.state.store.requests
 
 
 def test_adviser_slots_support_items_and_offer_resource() -> None:
@@ -152,6 +169,42 @@ def test_demo_adviser_seed_and_priority() -> None:
     assert seed_res.status_code == 200
     assert "tasks" in seed_res.json()
 
+    store = client.app.state.store
+    aisha = store.users_by_ref["STU-AISHA"]
+    rohan = store.users_by_ref["STU-ROHAN"]
+    meera = store.users_by_ref["STU-MEERA"]
+    kabir = store.users_by_ref["STU-KABIR"]
+    dev = store.users_by_ref["STU-DEV"]
+    ananya = store.users_by_ref["STU-ANANYA"]
+    priya = store.users_by_ref["STU-PRIYA"]
+    assert store.waitlist[aisha.id].status == "awaiting_approval"
+    assert store.waitlist[rohan.id].status == "waiting"
+    assert store.waitlist[meera.id].status == "withdrawn"
+    assert store.waitlist[kabir.id].status == "withdrawn"
+    assert store.waitlist[ananya.id].status == "awaiting_approval"
+    assert store.waitlist[priya.id].adviser_priority == "high"
+    assert dev.id not in store.waitlist
+    assert not any(request.user_id == dev.id for request in store.requests.values())
+    kabir_request = next(
+        request for request in store.requests.values() if request.user_id == kabir.id
+    )
+    assert kabir_request.status == "resolved"
+    kabir_detail = store.get_adviser_request_detail(kabir_request.id)
+    assert kabir_detail["smart_actions"]["join_waitlist"]["available"] is False
+
+    active_tasks = [task for task in seed_res.json()["tasks"] if task["status"] != "resolved"]
+    priority_rank = {"critical_p1": 0, "high": 1, "standard": 2}
+    priorities = [priority_rank[task["priority"]] for task in active_tasks]
+    assert priorities == sorted(priorities)
+    assert seed_res.json()["requests"][0]["priority"] == "high"
+
+    task_count = len(store.sn.tasks)
+    repeat_seed_res = client.post("/api/demo/adviser/seed-samples", headers=demo_headers)
+    assert repeat_seed_res.status_code == 200
+    assert len(store.sn.tasks) == task_count
+    assert store.waitlist[meera.id].status == "withdrawn"
+    assert store.waitlist[kabir.id].status == "withdrawn"
+
     prio_res = client.post(
         "/api/demo/adviser/set-priority",
         headers=demo_headers,
@@ -159,3 +212,23 @@ def test_demo_adviser_seed_and_priority() -> None:
     )
     assert prio_res.status_code == 200
     assert prio_res.json()["adviser_priority"] == "high"
+
+
+def test_mock_demo_app_seeds_distinct_student_journeys_on_startup() -> None:
+    with _make_client() as client:
+        store = client.app.state.store
+        assert store.waitlist[store.users_by_ref["STU-AISHA"].id].status == "awaiting_approval"
+        assert store.waitlist[store.users_by_ref["STU-ROHAN"].id].status == "waiting"
+        assert store.waitlist[store.users_by_ref["STU-MEERA"].id].status == "withdrawn"
+        assert store.waitlist[store.users_by_ref["STU-KABIR"].id].status == "withdrawn"
+        assert store.users_by_ref["STU-DEV"].id not in store.waitlist
+        assert not any(
+            request.user_id == store.users_by_ref["STU-DEV"].id
+            for request in store.requests.values()
+        )
+        kabir_request = next(
+            request
+            for request in store.requests.values()
+            if request.user_id == store.users_by_ref["STU-KABIR"].id
+        )
+        assert kabir_request.status == "resolved"

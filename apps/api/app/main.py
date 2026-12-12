@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import create_hs256_jwt, verify_hs256_jwt
 from app.clock import VirtualClock
 from app.config import Settings, load_settings
+from app.intelligence import GroqUnavailableError
 from app.scheduler import run_scheduler_tick
 from app.schemas import (
     AdviserApproveWaitlistInput,
@@ -56,6 +57,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        is_demo_mock = (
+            cfg.app_env.lower() not in ("prod", "production")
+            and cfg.demo_mode
+            and cfg.sn_mode == "mock"
+        )
+        if is_demo_mock:
+            await store.seed_adviser_demo_samples()
+
         stop_event = asyncio.Event()
 
         async def _loop() -> None:
@@ -201,7 +210,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def create_request(
         body: CreateRequestInput, claims: dict[str, Any] = Depends(get_current_user)
     ) -> dict[str, Any]:
-        return await store.create_request(claims["sub"], body.raw_text)
+        try:
+            return await store.create_request(claims["sub"], body.raw_text)
+        except GroqUnavailableError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=str(exc),
+            ) from exc
 
     @app.put("/api/requests/{request_id}/approval")
     async def approve_request(
@@ -812,6 +827,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/demo/reset", dependencies=[Depends(require_demo_access)])
     async def demo_reset() -> dict[str, Any]:
         store.seed()
+        if cfg.app_env.lower() not in ("prod", "production") and cfg.sn_mode == "mock":
+            await store.seed_adviser_demo_samples()
         return {"reset": True, "now_utc": store.clock.now().isoformat()}
 
     @app.get("/api/demo/audit", dependencies=[Depends(require_demo_access)])

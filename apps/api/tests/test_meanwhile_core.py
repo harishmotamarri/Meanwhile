@@ -78,6 +78,8 @@ class MeanwhileBackendTests(unittest.TestCase):
             )
         )
         self.assertFalse(res["safety_triggered"])
+        self.assertEqual(res["intelligence"]["riskAssessment"]["priority"], "standard")
+        self.assertFalse(any(n.user_id == self.adviser.id for n in self.store.notifications))
         shares = res["shares"]
         other_shares = [s for s in shares if s["recipient_code"] == "other"]
         self.assertEqual(len(other_shares), 1)
@@ -94,6 +96,15 @@ class MeanwhileBackendTests(unittest.TestCase):
         ]
         approved = asyncio.run(self.store.apply_approval(self.aisha.id, res["request_id"], decisions))
         self.assertFalse(approved["safety_triggered"])
+        adviser_notifications = [
+            n for n in self.store.notifications if n.user_id == self.adviser.id
+        ]
+        self.assertEqual(len(adviser_notifications), 1)
+        self.assertIn("Low risk", adviser_notifications[0].title)
+        self.assertNotIn(
+            "I need listening support",
+            f"{adviser_notifications[0].title} {adviser_notifications[0].body}",
+        )
         # Only wellbeing went to ServiceNow (academic withheld, other excluded)
         self.assertEqual(len(self.sn.records), 1)
         self.assertEqual(self.store.waitlist[self.aisha.id].status, "awaiting_approval")

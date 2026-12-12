@@ -10,6 +10,7 @@ import type {
   AdviserRequestDetail,
   AdviserTask,
   AdviserTaskCategory,
+  NotificationItem,
   SupportItem,
   StudentUser,
 } from '../types';
@@ -55,6 +56,8 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     detail: AdviserRequestDetail;
   } | null>(null);
   const [supportItems, setSupportItems] = useState<SupportItem[]>([]);
+  const [adviserNotifications, setAdviserNotifications] = useState<NotificationItem[]>([]);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
   const [selectedSupportItemId, setSelectedSupportItemId] = useState('');
   const [loadingSupportItems, setLoadingSupportItems] = useState(false);
   const [supportItemError, setSupportItemError] = useState(false);
@@ -83,6 +86,18 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     [activeTab],
   );
 
+  const loadAdviserNotifications = useCallback(async () => {
+    try {
+      const response = await api.getNotifications();
+      setAdviserNotifications(response.notifications);
+      setNotificationError(null);
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : STRINGS.adviserPortal.notificationLoadFailed,
+      );
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     api
@@ -108,6 +123,29 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     intervalMs: 10_000,
     pauseWhenHidden: true,
   });
+
+  useEffect(() => {
+    void loadAdviserNotifications();
+  }, [loadAdviserNotifications]);
+
+  usePolling(loadAdviserNotifications, {
+    enabled: true,
+    intervalMs: 10_000,
+    pauseWhenHidden: true,
+  });
+
+  const latestUnreadNotification = adviserNotifications.find((notification) => !notification.read_at);
+
+  const handleMarkNotificationRead = async (notificationId: string) => {
+    try {
+      await api.markNotificationRead(notificationId);
+      await loadAdviserNotifications();
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : STRINGS.adviserPortal.notificationReadFailed,
+      );
+    }
+  };
 
   const visibleTasks = useMemo(() => {
     const tasks = queueData?.tasks ?? [];
@@ -346,6 +384,45 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
         </button>
       </div>
 
+      {notificationError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#991b1b]"
+        >
+          {notificationError}
+        </p>
+      )}
+      {latestUnreadNotification && (
+        <section
+          aria-label={STRINGS.adviserPortal.notificationsHeading}
+          className="space-y-3 rounded-xl border border-[#f4d28d] bg-[#fffaf0] p-4"
+        >
+          <h2 className="text-sm font-bold text-[#132620]">
+            {STRINGS.adviserPortal.notificationsHeading}
+          </h2>
+          {adviserNotifications
+            .filter((notification) => !notification.read_at)
+            .map((notification) => (
+              <article
+                key={notification.id}
+                className="flex flex-col justify-between gap-3 border-t border-[#f4d28d] pt-3 sm:flex-row sm:items-start"
+              >
+                <div>
+                  <h3 className="text-sm font-semibold text-[#132620]">{notification.title}</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#52655e]">{notification.body}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleMarkNotificationRead(notification.id)}
+                  className="min-h-[36px] shrink-0 rounded-md border border-[#d8e5df] bg-white px-3 text-xs font-semibold text-[#1a6354] hover:bg-[#f3f5f4]"
+                >
+                  {STRINGS.adviserPortal.markNotificationRead}
+                </button>
+              </article>
+            ))}
+        </section>
+      )}
+
       <AdviserResourceAdmin />
 
       {/* Single-elevation 5-column KPI Summary Strip */}
@@ -504,6 +581,15 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                             {categoryLabel(t.category)}
                             {' · '}
                             {STRINGS.demo.adviserPriorityLabels[t.priority]}
+                            {t.risk_level && (
+                              <>
+                                {' · '}
+                                <span className="font-semibold">
+                                  {STRINGS.adviserPortal.riskLabel}:{' '}
+                                  {STRINGS.intelligence.riskLevels[t.risk_level]}
+                                </span>
+                              </>
+                            )}
                             {t.is_overdue ? ` · ${STRINGS.demo.adviserOverdueTag}` : ''}
                           </span>
                           <span className="font-medium text-[#52655e]">
@@ -569,6 +655,13 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                           {categoryLabel(selectedTask.category)}
                           {' · '}
                           {STRINGS.demo.adviserPriorityLabels[selectedTask.priority]}
+                          {selectedTask.risk_level && (
+                            <>
+                              {' · '}
+                              {STRINGS.adviserPortal.riskLabel}:{' '}
+                              {STRINGS.intelligence.riskLevels[selectedTask.risk_level]}
+                            </>
+                          )}
                           {selectedTask.is_overdue ? ` · ${STRINGS.demo.adviserOverdueTag}` : ''}
                         </p>
                         <h3 className="mt-1 text-lg font-bold text-[#132620]">
@@ -739,7 +832,9 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                       </li>
                       <li>
                         {prioritizeSlotRecommended
-                          ? STRINGS.adviserPortal.prioritizeSlotSuggestion
+                          ? requestDetail?.smart_actions?.prioritize_slot?.basis === 'risk_assessment'
+                                            ? STRINGS.adviserPortal.prioritizeRiskSuggestion
+                                            : STRINGS.adviserPortal.prioritizeSlotSuggestion
                           : STRINGS.adviserPortal.noPrioritizeSlotSuggestion}
                       </li>
                     </ul>
@@ -1117,6 +1212,9 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                       </p>
                     </td>
                     <td className="px-4 py-3 text-[#132620]">{r.status}</td>
+                    <td className="px-4 py-3 font-semibold text-[#52655e]">
+                      {STRINGS.intelligence.riskLevels[r.risk_level]}
+                    </td>
                     <td className="px-4 py-3 text-[#132620]">{r.waitlist_status}</td>
                     <td className="px-4 py-3">
                       <span

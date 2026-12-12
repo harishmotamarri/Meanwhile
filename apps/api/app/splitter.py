@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from app.intelligence import GroqUnavailableError, groq_http_failure
+
 RecipientCode = Literal["wellbeing", "academic", "finance", "accommodation", "other"]
 
 # Non-wellbeing drafts (academic, finance, accommodation) must contain ZERO health/mental-health terms.
@@ -196,11 +198,13 @@ async def split_student_request(
     *,
     groq_mode: str,
     groq_api_key: str,
-    groq_model: str = "llama-3.3-70b-versatile",
+    groq_model: str = "openai/gpt-oss-120b",
     timeout_seconds: float = 8.0,
 ) -> SplitOutput:
-    if groq_mode != "live" or not groq_api_key:
+    if groq_mode != "live":
         return rule_based_split(raw_text)
+    if not groq_api_key:
+        raise GroqUnavailableError("Groq splitting is enabled but no API key is configured.")
 
     system_prompt = (
         "You split a student support message into 1 wellbeing main need and up to 3 side needs "
@@ -235,7 +239,19 @@ async def split_student_request(
                 content = resp.json()["choices"][0]["message"]["content"]
                 parsed = json.loads(content)
                 return validate_llm_payload(parsed)
-        except Exception:
+        except httpx.HTTPStatusError as exc:
+            raise GroqUnavailableError(
+                groq_http_failure("support splitting", exc.response.status_code)
+            ) from exc
+        except httpx.TimeoutException as exc:
             if attempt == 1:
-                return rule_based_split(raw_text)
-    return rule_based_split(raw_text)
+                raise GroqUnavailableError("Groq support splitting timed out.") from exc
+        except httpx.HTTPError as exc:
+            if attempt == 1:
+                raise GroqUnavailableError("Groq support splitting could not connect.") from exc
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError) as exc:
+            if attempt == 1:
+                raise GroqUnavailableError(
+                    "Groq returned an invalid support-splitting response."
+                ) from exc
+    raise GroqUnavailableError("Groq support splitting could not be completed.")

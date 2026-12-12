@@ -1,7 +1,9 @@
 import { ArrowLeft, PhoneCall } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { IntelligenceSummary } from '../components/IntelligenceSummary';
 import { BUNDLED_URGENT_HELPLINES } from '../data/urgentHelp';
 import { STRINGS } from '../strings/en';
+import type { IntelligenceResult } from '../types';
 
 interface PhoneContact {
   helpline: string;
@@ -10,10 +12,11 @@ interface PhoneContact {
 }
 
 interface UrgentHelpPageProps {
+  intelligence: IntelligenceResult | null;
   onReturn: () => void;
 }
 
-export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
+export function UrgentHelpPage({ intelligence, onReturn }: UrgentHelpPageProps) {
   const [selectedPhone, setSelectedPhone] = useState<PhoneContact | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
@@ -58,9 +61,6 @@ export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
             >
               <div>
                 <h2 className="text-base font-semibold text-[#132620]">{line.name}</h2>
-                <p className="mt-1 text-xs text-[#52655e]">
-                  {line.scope} · {line.hours}
-                </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 {line.number.split('/').map((number) => {
@@ -91,6 +91,12 @@ export function UrgentHelpPage({ onReturn }: UrgentHelpPageProps) {
             </li>
           ))}
         </ul>
+
+        {intelligence && (
+          <div className="mt-6">
+            <IntelligenceSummary result={intelligence} />
+          </div>
+        )}
 
         <div className="mt-6 border-t border-[#e1e6e3] pt-5">
           <button

@@ -38,6 +38,9 @@ class Settings:
 
 def load_settings() -> Settings:
     raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")
+    groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+    configured_groq_mode = os.getenv("GROQ_MODE", "").strip().lower()
+    groq_mode = configured_groq_mode or ("live" if groq_api_key else "mock")
     return Settings(
         app_env=os.getenv("APP_ENV", "development"),
         timezone=os.getenv("TIMEZONE", "Asia/Kolkata"),
@@ -47,9 +50,9 @@ def load_settings() -> Settings:
         demo_mode=os.getenv("DEMO_MODE", "true").lower() == "true",
         demo_key=os.getenv("DEMO_KEY", ""),
         timer_profile=os.getenv("TIMER_PROFILE", "demo"),
-        groq_mode=os.getenv("GROQ_MODE", "mock"),
-        groq_api_key=os.getenv("GROQ_API_KEY", ""),
-        groq_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        groq_mode=groq_mode,
+        groq_api_key=groq_api_key,
+        groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         groq_timeout_seconds=float(os.getenv("GROQ_TIMEOUT_SECONDS", "8")),
         sn_mode=os.getenv("SN_MODE", "mock"),
         sn_instance_url=os.getenv("SN_INSTANCE_URL", ""),

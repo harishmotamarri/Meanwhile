@@ -8,7 +8,7 @@ from typing import Any
 
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
-from app.intelligence import analyze_student_text
+from app.intelligence import analyze_student_text, analyze_student_text_with_groq
 from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.sn_adapter import SnAdapter
 from app.splitter import SplitOutput, sanitize_department_draft, split_student_request
@@ -57,6 +57,9 @@ class RequestRec:
     share_ids: list[str]
     created_at: datetime
     updated_at: datetime
+    risk_level: str = "low"
+    risk_priority: str = "standard"
+    risk_basis: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -166,7 +169,7 @@ class MeanwhileStore:
         sn_adapter: SnAdapter,
         groq_mode: str = "mock",
         groq_api_key: str = "",
-        groq_model: str = "llama-3.3-70b-versatile",
+        groq_model: str = "openai/gpt-oss-120b",
         groq_timeout_seconds: float = 8.0,
     ) -> None:
         self._lock = threading.RLock()
@@ -251,8 +254,6 @@ class MeanwhileStore:
                 ("10000000-0000-0000-0000-000000000003", -9, "waiting", False, "high"),
                 ("10000000-0000-0000-0000-000000000004", -8, "waiting", False, "standard"),
                 ("10000000-0000-0000-0000-000000000005", -7, "waiting", False, "standard"),
-                ("10000000-0000-0000-0000-000000000006", -6, "waiting", False, "standard"),
-                ("10000000-0000-0000-0000-000000000007", -5, "waiting", False, "standard"),
                 ("10000000-0000-0000-0000-000000000008", -4, "booked", False, "standard"),
             ]
             for uid, day_off, st, wf, ap in wl_defs:
@@ -382,10 +383,20 @@ class MeanwhileStore:
             sla_due_at=now + timedelta(minutes=15),
             now=now,
         )
-
     async def create_request(self, user_id: str, raw_text: str) -> dict[str, Any]:
         now = self.clock.now()
         safety = evaluate_safety(raw_text)
+        with self._lock:
+            user_checkins = [c for c in self.checkins if c.user_id == user_id]
+        intelligence = await analyze_student_text_with_groq(
+            raw_text,
+            user_checkins,
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        risk = intelligence["riskAssessment"]
         if safety.triggered:
             req_id = str(uuid.uuid4())
             with self._lock:
@@ -398,6 +409,9 @@ class MeanwhileStore:
                     share_ids=[],
                     created_at=now,
                     updated_at=now,
+                    risk_level=risk["level"],
+                    risk_priority=risk["priority"],
+                    risk_basis=risk["basis"],
                 )
             await self._trigger_critical_safety_alert(
                 user_id=user_id, source="intake", entity_id=req_id, now=now
@@ -415,6 +429,7 @@ class MeanwhileStore:
                 "safety_triggered": True,
                 "urgent_helplines": URGENT_HELPLINES,
                 "request_id": req_id,
+                "intelligence": intelligence,
             }
 
         split_out: SplitOutput = await split_student_request(
@@ -455,6 +470,9 @@ class MeanwhileStore:
                 share_ids=share_ids,
                 created_at=now,
                 updated_at=now,
+                risk_level=risk["level"],
+                risk_priority=risk["priority"],
+                risk_basis=risk["basis"],
             )
             self.audit.append(
                 occurred_at=now,
@@ -464,13 +482,12 @@ class MeanwhileStore:
                 entity_id=req_id,
                 metadata={"share_count": len(share_ids), "used_fallback": split_out.used_fallback},
             )
-            user_checkins = [c for c in self.checkins if c.user_id == user_id]
             return {
                 "safety_triggered": False,
                 "request_id": req_id,
                 "status": "pending_consent",
                 "used_fallback": split_out.used_fallback,
-                "intelligence": analyze_student_text(raw_text, user_checkins),
+                "intelligence": intelligence,
                 "shares": shares_payload,
             }
 
@@ -517,6 +534,7 @@ class MeanwhileStore:
         with self._lock:
             req = self.requests[request_id]
             to_send: list[ShareRec] = []
+            wellbeing_share_approved = False
             for dec in decisions:
                 share = self.shares.get(dec["share_id"])
                 if not share or share.request_id != request_id or share.user_id != user_id:
@@ -546,6 +564,8 @@ class MeanwhileStore:
                     share.approved_at = now
                     share.status = "approved"
                     share.clarification_note = None
+                    if share.recipient_code == "wellbeing":
+                        wellbeing_share_approved = True
                     if share.send_to_servicenow and share.recipient_code != "other":
                         to_send.append(share)
                     if share.recipient_code == "wellbeing":
@@ -556,6 +576,9 @@ class MeanwhileStore:
                                 user_id=user_id,
                                 joined_at=now,
                                 status="awaiting_approval",
+                                adviser_priority=(
+                                    "high" if req.risk_priority == "high" else "standard"
+                                ),
                                 last_checkin_mood=existing_wl.last_checkin_mood if existing_wl else None,
                             )
                             self._add_notification(
@@ -571,6 +594,12 @@ class MeanwhileStore:
                                 "Updated note sent to adviser",
                                 "Thank you for updating your wording. An adviser will review it shortly.",
                             )
+                        elif req.risk_priority == "high" and existing_wl.status in (
+                            "awaiting_approval",
+                            "waiting",
+                            "offered",
+                        ):
+                            existing_wl.adviser_priority = "high"
                     self.audit.append(
                         occurred_at=now,
                         actor_ref=self.users[user_id].student_ref,
@@ -586,6 +615,18 @@ class MeanwhileStore:
             consent_summary = f"Approved: {', '.join(approved_labels) or 'none'}; Kept private: {withheld_count}"
             wl = self.waitlist.get(user_id)
             student_ref = self.users[user_id].student_ref
+            if wellbeing_share_approved:
+                adviser = self.users_by_ref.get("ADV-MEERA-S")
+                if adviser:
+                    self._add_notification(
+                        adviser.id,
+                        "student_request_review",
+                        f"New student support request · {req.risk_level.title()} risk",
+                        (
+                            f"{student_ref} approved a wellbeing summary. "
+                            "Review the new item in the adviser work queue."
+                        ),
+                    )
 
         # Send approved shares outside lock to ServiceNow
         for share in to_send:
@@ -633,10 +674,11 @@ class MeanwhileStore:
                         approved_context=share.approved_text or "",
                     )
                 else:
+                    adviser_task_priority = req.risk_priority
                     await self.sn.create_task(
                         trigger_key=trigger_key,
                         category="waitlist_review",
-                        priority="high" if wl and wl.adviser_priority == "high" else "standard",
+                        priority=adviser_task_priority,
                         student_ref=student_ref,
                         user_id=user_id,
                         request_id=req.id,
@@ -1216,6 +1258,11 @@ class MeanwhileStore:
                         "is_overdue": is_overdue(t),
                         "waitlist_status": wl.status if wl else "not_joined",
                         "last_checkin_mood": wl.last_checkin_mood if wl else None,
+                        "risk_level": (
+                            self.requests[t["request_id"]].risk_level
+                            if t.get("request_id") in self.requests
+                            else ("critical" if t.get("category") == "critical_alert" else None)
+                        ),
                     }
                 )
 
@@ -1256,12 +1303,20 @@ class MeanwhileStore:
                         "status": r.status,
                         "waitlist_status": wl.status if wl else "not_joined",
                         "priority": wl.adviser_priority if wl else "standard",
+                        "risk_level": r.risk_level,
                         "last_checkin_mood": wl.last_checkin_mood if wl else None,
                         "submitted_at": r.created_at.isoformat(),
                         "approved_summary": wb.approved_text or "",
                         "sn_number": wb.sn_number,
                     }
                 )
+
+            review_requests.sort(
+                key=lambda request: (
+                    priority_rank.get(str(request["priority"]), 2),
+                    str(request["submitted_at"]),
+                )
+            )
 
             return {
                 "now_utc": now.isoformat(),
@@ -1309,15 +1364,24 @@ class MeanwhileStore:
                 None,
             )
             active_linked_tasks = [t for t in linked_tasks if t.get("status") != "resolved"]
-            join_waitlist_available = bool(approved_wellbeing_share) and (
-                wl is None or wl.status in ("awaiting_approval", "withdrawn")
+            join_waitlist_available = (
+                req.status != "resolved"
+                and bool(approved_wellbeing_share)
+                and (wl is None or wl.status in ("awaiting_approval", "withdrawn"))
             )
-            prioritize_recommended = bool(wl and wl.worse_flag)
+            prioritize_recommended = bool(
+                (wl and wl.worse_flag) or req.risk_level in ("high", "critical")
+            )
             return {
                 "request_id": req.id,
                 "status": req.status,
                 "safety_flagged": req.safety_flagged,
                 "submitted_at": req.created_at.isoformat(),
+                "risk_assessment": {
+                    "level": req.risk_level,
+                    "priority": req.risk_priority,
+                    "basis": req.risk_basis,
+                },
                 "student": {
                     "student_ref": user.student_ref,
                     "display_name": user.display_name,
@@ -1359,7 +1423,11 @@ class MeanwhileStore:
                     "prioritize_slot": {
                         "recommended": prioritize_recommended,
                         "current_priority": wl.adviser_priority if wl else None,
-                        "basis": "worse_checkin" if prioritize_recommended else None,
+                        "basis": (
+                            "risk_assessment"
+                            if req.risk_level in ("high", "critical")
+                            else "worse_checkin" if prioritize_recommended else None
+                        ),
                     },
                 },
                 "approved_shares": visible_shares,
@@ -1907,25 +1975,139 @@ class MeanwhileStore:
             return {"offered": True, "notification_id": notif.id}
 
     async def seed_adviser_demo_samples(self) -> dict[str, Any]:
-        now = self.clock.now()
-        aisha = self.users_by_ref.get("STU-AISHA")
-        if aisha and not any(r.user_id == aisha.id for r in self.requests.values()):
-            created = await self.create_request(
-                aisha.id,
-                "I have been feeling overwhelmed with sleep and have an upcoming coursework deadline while hostel noise keeps me awake.",
+        async def ensure_approved_request(student_ref: str, raw_text: str) -> str:
+            user = self.users_by_ref[student_ref]
+            existing = next(
+                (
+                    request
+                    for request in self.requests.values()
+                    if request.user_id == user.id
+                    and any(
+                        self.shares[share_id].recipient_code == "wellbeing"
+                        and self.shares[share_id].status in ("approved", "sent")
+                        for share_id in request.share_ids
+                        if share_id in self.shares
+                    )
+                ),
+                None,
             )
-            if not created.get("safety_triggered") and created.get("shares"):
-                decisions = [
-                    {
-                        "share_id": s["id"],
-                        "decision": "withhold" if s["recipient_code"] == "accommodation" else "approve",
-                    }
-                    for s in created["shares"]
-                ]
-                await self.apply_approval(aisha.id, created["request_id"], decisions)
-        rohan = self.users_by_ref.get("STU-ROHAN")
-        if rohan:
-            await self.submit_checkin(rohan.id, "worse", "Workload and sleep have felt harder this week.")
+            if existing:
+                return existing.id
+
+            created = await self.create_request(user.id, raw_text)
+            if created.get("safety_triggered"):
+                raise RuntimeError(f"Unable to seed sample request for {student_ref}")
+            wellbeing_share = next(
+                (share for share in created["shares"] if share["recipient_code"] == "wellbeing"),
+                None,
+            )
+            if not wellbeing_share:
+                raise RuntimeError(f"Sample request for {student_ref} has no wellbeing share")
+            decisions = [
+                {
+                    "share_id": share["id"],
+                    "decision": "approve" if share["recipient_code"] == "wellbeing" else "withhold",
+                }
+                for share in created["shares"]
+            ]
+            await self.apply_approval(user.id, created["request_id"], decisions)
+            return created["request_id"]
+
+        async def ensure_joined_waitlist(student_ref: str, request_id: str) -> None:
+            user = self.users_by_ref[student_ref]
+            wl = self.waitlist.get(user.id)
+            review_task = next(
+                (
+                    task
+                    for task in self.sn.tasks
+                    if task.get("request_id") == request_id
+                    and task.get("category") == "waitlist_review"
+                    and task.get("status") != "resolved"
+                ),
+                None,
+            )
+            if (
+                wl
+                and wl.status in ("waiting", "offered", "booked", "withdrawn")
+                and not review_task
+            ):
+                return
+            await self.approve_waitlist_by_adviser(
+                "ADV-MEERA-S",
+                request_id,
+                priority="high" if student_ref == "STU-PRIYA" else "standard",
+            )
+
+        sample_request = (
+            "I have been feeling overwhelmed and would like to speak with a wellbeing adviser."
+        )
+        aisha_request_id = await ensure_approved_request("STU-AISHA", sample_request)
+        aisha = self.users_by_ref["STU-AISHA"]
+        if self.waitlist[aisha.id].adviser_priority != "high":
+            await self.set_priority_by_adviser("ADV-MEERA-S", aisha_request_id, "high")
+
+        await ensure_approved_request("STU-ANANYA", sample_request)
+
+        rohan_request_id = await ensure_approved_request("STU-ROHAN", sample_request)
+        await ensure_joined_waitlist("STU-ROHAN", rohan_request_id)
+        rohan = self.users_by_ref["STU-ROHAN"]
+        has_worse_checkin = any(
+            checkin.user_id == rohan.id and checkin.mood == "worse" for checkin in self.checkins
+        )
+        if not has_worse_checkin:
+            await self.submit_checkin(
+                rohan.id, "worse", "Workload and sleep have felt harder this week."
+            )
+
+        meera_request_id = await ensure_approved_request("STU-MEERA", sample_request)
+        await ensure_joined_waitlist("STU-MEERA", meera_request_id)
+        meera = self.users_by_ref["STU-MEERA"]
+        if self.waitlist[meera.id].status != "withdrawn":
+            self.withdraw_waitlist(meera.id, None)
+
+        kabir_request_id = await ensure_approved_request("STU-KABIR", sample_request)
+        await ensure_joined_waitlist("STU-KABIR", kabir_request_id)
+        kabir = self.users_by_ref["STU-KABIR"]
+        kabir_request = self.requests[kabir_request_id]
+        if kabir_request.status != "resolved":
+            kabir_request.status = "resolved"
+            kabir_request.updated_at = self.clock.now()
+            if self.waitlist[kabir.id].status != "withdrawn":
+                self.withdraw_waitlist(kabir.id, "Support request resolved")
+            self.audit.append(
+                occurred_at=self.clock.now(),
+                actor_ref="system:seed",
+                action="demo.sample_request_resolved",
+                entity_type="request",
+                entity_id=kabir_request.id,
+                metadata={"student_ref": kabir.student_ref},
+            )
+            for share_id in kabir_request.share_ids:
+                share = self.shares.get(share_id)
+                if share and share.sn_sys_id:
+                    await self.sn.update_request_record(share.sn_sys_id, state="resolved")
+            resolved_task = await self.sn.create_task(
+                trigger_key=f"demo:request_resolved:{kabir_request.id}",
+                category="dept_followup",
+                priority="standard",
+                student_ref=kabir.student_ref,
+                user_id=kabir.id,
+                request_id=kabir_request.id,
+                title=f"Support request resolved: {kabir.student_ref}",
+                approved_context="Demo sample: the student's support request has been resolved.",
+                now=self.clock.now(),
+            )
+            if resolved_task["status"] != "resolved":
+                self.sn.update_task(
+                    resolved_task["task_id"], now=self.clock.now(), status="resolved"
+                )
+
+        priya_request_id = await ensure_approved_request("STU-PRIYA", sample_request)
+        await ensure_joined_waitlist("STU-PRIYA", priya_request_id)
+        priya = self.users_by_ref["STU-PRIYA"]
+        if self.waitlist[priya.id].adviser_priority != "high":
+            await self.set_priority_by_adviser("ADV-MEERA-S", priya_request_id, "high")
+
         return self.get_adviser_queue()
 
     def _serialize_slot(self, s: SlotRec) -> dict[str, Any]:
