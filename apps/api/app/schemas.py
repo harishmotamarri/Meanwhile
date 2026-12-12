@@ -86,3 +86,32 @@ class AdviserTaskUpdateInput(BaseModel):
     internal_notes: str | None = Field(default=None, max_length=1000)
     department_action: Literal["reassign", "resolved"] | None = None
     target_department: str | None = Field(default=None, max_length=80)
+
+
+class AdviserSlotInput(BaseModel):
+    counsellor_label: str = Field(min_length=2, max_length=120)
+    starts_at: str
+    ends_at: str
+    day_of_week: int = Field(ge=1, le=5)
+    block_code: Literal["morning", "midday", "afternoon"]
+
+
+class AdviserSupportItemInput(BaseModel):
+    category: Literal[
+        "urgent", "wellbeing", "academic", "finance", "accommodation", "peer", "other"
+    ]
+    title: str = Field(min_length=2, max_length=160)
+    description: str = Field(min_length=2, max_length=500)
+    contact_label: str = Field(min_length=2, max_length=160)
+    contact_value: str = Field(min_length=2, max_length=200)
+    is_urgent: bool = False
+    sort_order: int | None = None
+
+
+class AdviserOfferResourceInput(BaseModel):
+    support_item_id: str = Field(min_length=1)
+
+
+class DemoSetPriorityInput(BaseModel):
+    student_ref: str = Field(default="STU-AISHA", min_length=3, max_length=40)
+    priority: Literal["standard", "high"] = "standard"

@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 .DS_Store
+prompts.md
 *.log
 .env*
 !.env.example
@@ -13,3 +14,4 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .vercel
+Meanwhile_Backend_Implementation_Plan_final.md

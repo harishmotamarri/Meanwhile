@@ -8,7 +8,7 @@ Configure these in `.env` (or `.env.local`) for local development:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `VITE_API_MODE` | `http` | Set to `http` to connect to the live backend API (`http://localhost:8000` via Vite proxy or `server.ts` on `:3000`), or `mock` for standalone frontend mode. |
+| `VITE_API_MODE` | `http` | Set to `http` to connect to the FastAPI backend API (`http://localhost:8000` via Vite proxy), or `mock` for standalone frontend mode. |
 | `VITE_API_BASE_URL` | `/api` | Base URL prefix for API calls. |
 | `VITE_MOCK_AUTH` | `true` | Shows the preview mock sign-in selector on the login screen. |
 | `VITE_DEMO_MODE` | `true` | Enables the `/demo` co-innovation console route. |
@@ -16,8 +16,8 @@ Configure these in `.env` (or `.env.local`) for local development:
 
 ## Running with the Live API (`VITE_API_MODE=http`)
 
-1. Start the backend API on `http://localhost:8000` (FastAPI via `uvicorn app.main:app --reload --port 8000`) or run the integrated preview server from the repository root (`npm run dev` on port `3000`).
-2. When running `/apps/web` standalone (`npm run dev` on port `5173`), `vite.config.ts` automatically proxies `/api/*` requests to `http://localhost:8000`.
+1. Start the FastAPI backend on `http://localhost:8000` (`uvicorn app.main:app --reload --port 8000` from `apps/api`).
+2. Start the frontend (`npm run dev` on port `5173`), which automatically proxies `/api/*` requests to `http://localhost:8000`.
 3. Set `VITE_API_MODE=http` and `VITE_API_BASE_URL=/api`.
 
 ## Mock Mode Behavior

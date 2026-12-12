@@ -8,6 +8,7 @@ from typing import Any
 
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
+from app.intelligence import analyze_student_text
 from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.sn_adapter import SnAdapter
 from app.splitter import SplitOutput, sanitize_department_draft, split_student_request
@@ -463,11 +464,13 @@ class MeanwhileStore:
                 entity_id=req_id,
                 metadata={"share_count": len(share_ids), "used_fallback": split_out.used_fallback},
             )
+            user_checkins = [c for c in self.checkins if c.user_id == user_id]
             return {
                 "safety_triggered": False,
                 "request_id": req_id,
                 "status": "pending_consent",
                 "used_fallback": split_out.used_fallback,
+                "intelligence": analyze_student_text(raw_text, user_checkins),
                 "shares": shares_payload,
             }
 
@@ -787,12 +790,14 @@ class MeanwhileStore:
                     "Your check-in has been noted so an adviser can review within 1 working day.",
                 )
 
+        user_checkins = [c for c in self.checkins if c.user_id == user_id]
         return {
             "safety_triggered": False,
             "checkin_id": chk.id,
             "mood": mood,
             "tier": self.waitlist[user_id].tier,
             "sla_task": sla_task,
+            "intelligence": analyze_student_text(note_text or "", user_checkins, current_mood=mood),
         }
 
     def release_slot_and_offer(self, slot_id: str | None = None, cascade_depth: int = 1) -> dict[str, Any]:
@@ -1639,6 +1644,279 @@ class MeanwhileStore:
                 },
             )
             return updated
+
+    def list_slots(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                self._serialize_slot(s)
+                for s in sorted(self.slots.values(), key=lambda x: x.starts_at)
+            ]
+
+    def create_slot(
+        self,
+        *,
+        counsellor_label: str,
+        starts_at: str,
+        ends_at: str,
+        day_of_week: int,
+        block_code: str,
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        try:
+            start_dt = datetime.fromisoformat(starts_at.replace("Z", "+00:00"))
+            end_dt = datetime.fromisoformat(ends_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("invalid_slot") from exc
+        if end_dt <= start_dt:
+            raise ValueError("invalid_slot")
+        now = self.clock.now()
+        with self._lock:
+            slot = SlotRec(
+                id=str(uuid.uuid4()),
+                counsellor_label=counsellor_label.strip(),
+                starts_at=start_dt,
+                ends_at=end_dt,
+                day_of_week=day_of_week,
+                block_code=block_code,
+                status="open",
+                sn_slot_id=f"SN-SLOT-{uuid.uuid4().hex[:8].upper()}",
+            )
+            self.slots[slot.id] = slot
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.slot_created",
+                entity_type="slot",
+                entity_id=slot.id,
+                metadata={"day_of_week": day_of_week, "block_code": block_code},
+            )
+            return self._serialize_slot(slot)
+
+    def update_slot(
+        self,
+        slot_id: str,
+        *,
+        counsellor_label: str,
+        starts_at: str,
+        ends_at: str,
+        day_of_week: int,
+        block_code: str,
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        try:
+            start_dt = datetime.fromisoformat(starts_at.replace("Z", "+00:00"))
+            end_dt = datetime.fromisoformat(ends_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("invalid_slot") from exc
+        if end_dt <= start_dt:
+            raise ValueError("invalid_slot")
+        now = self.clock.now()
+        with self._lock:
+            slot = self.slots.get(slot_id)
+            if not slot:
+                raise KeyError("slot_not_found")
+            if slot.status in ("held", "booked"):
+                raise ValueError("slot_not_editable")
+            slot.counsellor_label = counsellor_label.strip()
+            slot.starts_at = start_dt
+            slot.ends_at = end_dt
+            slot.day_of_week = day_of_week
+            slot.block_code = block_code
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.slot_updated",
+                entity_type="slot",
+                entity_id=slot.id,
+                metadata={"day_of_week": day_of_week, "block_code": block_code},
+            )
+            return self._serialize_slot(slot)
+
+    def delete_slot(self, slot_id: str, *, actor_ref: str) -> None:
+        now = self.clock.now()
+        with self._lock:
+            slot = self.slots.get(slot_id)
+            if not slot:
+                raise KeyError("slot_not_found")
+            if slot.status in ("held", "booked"):
+                raise ValueError("slot_not_editable")
+            del self.slots[slot_id]
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.slot_deleted",
+                entity_type="slot",
+                entity_id=slot_id,
+                metadata={},
+            )
+
+    def create_support_item(
+        self,
+        *,
+        category: str,
+        title: str,
+        description: str,
+        contact_label: str,
+        contact_value: str,
+        is_urgent: bool,
+        sort_order: int | None,
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            next_order = (
+                sort_order
+                if sort_order is not None
+                else (max((i.sort_order for i in self.support_items), default=0) + 1)
+            )
+            item = SupportItemRec(
+                id=str(uuid.uuid4()),
+                category=category,
+                title=title.strip(),
+                description=description.strip(),
+                contact_label=contact_label.strip(),
+                contact_value=contact_value.strip(),
+                is_urgent=is_urgent,
+                is_placeholder=False,
+                sort_order=next_order,
+            )
+            self.support_items.append(item)
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.support_item_created",
+                entity_type="support_item",
+                entity_id=item.id,
+                metadata={"category": category},
+            )
+            return self._serialize_support_item(item)
+
+    def update_support_item(
+        self,
+        item_id: str,
+        *,
+        category: str,
+        title: str,
+        description: str,
+        contact_label: str,
+        contact_value: str,
+        is_urgent: bool,
+        sort_order: int | None,
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            item = next((i for i in self.support_items if i.id == item_id), None)
+            if not item:
+                raise KeyError("support_item_not_found")
+            item.category = category
+            item.title = title.strip()
+            item.description = description.strip()
+            item.contact_label = contact_label.strip()
+            item.contact_value = contact_value.strip()
+            item.is_urgent = is_urgent
+            if sort_order is not None:
+                item.sort_order = sort_order
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.support_item_updated",
+                entity_type="support_item",
+                entity_id=item.id,
+                metadata={"category": category},
+            )
+            return self._serialize_support_item(item)
+
+    def delete_support_item(self, item_id: str, *, actor_ref: str) -> None:
+        now = self.clock.now()
+        with self._lock:
+            idx = next((i for i, item in enumerate(self.support_items) if item.id == item_id), None)
+            if idx is None:
+                raise KeyError("support_item_not_found")
+            self.support_items.pop(idx)
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.support_item_deleted",
+                entity_type="support_item",
+                entity_id=item_id,
+                metadata={},
+            )
+
+    def offer_resource_by_adviser(
+        self, adviser_ref: str, request_id: str, support_item_id: str
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            item = next(
+                (i for i in self.support_items if i.id == support_item_id and not i.is_placeholder),
+                None,
+            )
+            if not item:
+                raise KeyError("support_item_not_found")
+            notif = self._add_notification(
+                req.user_id,
+                "resource_offered",
+                f"Suggested support: {item.title}",
+                f"{item.description} Contact: {item.contact_label} ({item.contact_value}).",
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{adviser_ref}",
+                action="adviser.resource_offered",
+                entity_type="request",
+                entity_id=request_id,
+                metadata={"support_item_id": item.id, "category": item.category},
+            )
+            return {"offered": True, "notification_id": notif.id}
+
+    async def seed_adviser_demo_samples(self) -> dict[str, Any]:
+        now = self.clock.now()
+        aisha = self.users_by_ref.get("STU-AISHA")
+        if aisha and not any(r.user_id == aisha.id for r in self.requests.values()):
+            created = await self.create_request(
+                aisha.id,
+                "I have been feeling overwhelmed with sleep and have an upcoming coursework deadline while hostel noise keeps me awake.",
+            )
+            if not created.get("safety_triggered") and created.get("shares"):
+                decisions = [
+                    {
+                        "share_id": s["id"],
+                        "decision": "withhold" if s["recipient_code"] == "accommodation" else "approve",
+                    }
+                    for s in created["shares"]
+                ]
+                await self.apply_approval(aisha.id, created["request_id"], decisions)
+        rohan = self.users_by_ref.get("STU-ROHAN")
+        if rohan:
+            await self.submit_checkin(rohan.id, "worse", "Workload and sleep have felt harder this week.")
+        return self.get_adviser_queue()
+
+    def _serialize_slot(self, s: SlotRec) -> dict[str, Any]:
+        return {
+            "id": s.id,
+            "counsellor_label": s.counsellor_label,
+            "starts_at": s.starts_at.isoformat(),
+            "ends_at": s.ends_at.isoformat(),
+            "day_of_week": s.day_of_week,
+            "block_code": s.block_code,
+            "status": s.status,
+        }
+
+    def _serialize_support_item(self, i: SupportItemRec) -> dict[str, Any]:
+        return {
+            "id": i.id,
+            "category": i.category,
+            "title": i.title,
+            "description": i.description,
+            "contact_label": i.contact_label,
+            "contact_value": i.contact_value,
+            "is_urgent": i.is_urgent,
+            "is_placeholder": i.is_placeholder,
+        }
 
     def _serialize_share(self, s: ShareRec) -> dict[str, Any]:
         return {

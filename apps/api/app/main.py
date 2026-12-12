@@ -16,7 +16,10 @@ from app.schemas import (
     AdviserApproveWaitlistInput,
     AdviserClarificationInput,
     AdviserDeclineShareInput,
+    AdviserOfferResourceInput,
     AdviserPriorityInput,
+    AdviserSlotInput,
+    AdviserSupportItemInput,
     AdviserTaskUpdateInput,
     ApprovalRequestInput,
     AvailabilityUpdateInput,
@@ -25,6 +28,7 @@ from app.schemas import (
     ClockAdvanceInput,
     CreateRequestInput,
     DemoConfigInput,
+    DemoSetPriorityInput,
     MockLoginRequest,
     WithdrawInput,
 )
@@ -117,6 +121,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sn_mode": store.sn.mode,
             "groq_mode": store.groq_mode,
             "timer_profile": store.clock.timer_profile,
+        }
+
+    @app.get("/api/auth/profiles")
+    async def auth_profiles() -> dict[str, Any]:
+        if not cfg.mock_auth:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="mock_auth_disabled")
+        return {
+            "profiles": [
+                {
+                    "id": u.id,
+                    "student_ref": u.student_ref,
+                    "display_name": u.display_name,
+                    "email": u.email,
+                    "role": u.role,
+                    "is_minor": u.is_minor,
+                }
+                for u in store.users.values()
+                if u.role in ("student", "adviser")
+            ]
         }
 
     @app.post("/api/auth/mock-login")
@@ -521,6 +544,131 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get("/api/adviser/slots")
+    async def adviser_list_slots(
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return {"slots": store.list_slots()}
+
+    @app.post("/api/adviser/slots", status_code=status.HTTP_201_CREATED)
+    async def adviser_create_slot(
+        body: AdviserSlotInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            slot = store.create_slot(
+                counsellor_label=body.counsellor_label,
+                starts_at=body.starts_at,
+                ends_at=body.ends_at,
+                day_of_week=body.day_of_week,
+                block_code=body.block_code,
+                actor_ref=claims["student_ref"],
+            )
+            return {"slot": slot}
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.put("/api/adviser/slots/{slot_id}")
+    async def adviser_update_slot(
+        slot_id: str,
+        body: AdviserSlotInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            slot = store.update_slot(
+                slot_id,
+                counsellor_label=body.counsellor_label,
+                starts_at=body.starts_at,
+                ends_at=body.ends_at,
+                day_of_week=body.day_of_week,
+                block_code=body.block_code,
+                actor_ref=claims["student_ref"],
+            )
+            return {"slot": slot}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            code = str(exc)
+            raise HTTPException(
+                status_code=409 if code == "slot_not_editable" else 422, detail=code
+            ) from exc
+
+    @app.delete("/api/adviser/slots/{slot_id}")
+    async def adviser_delete_slot(
+        slot_id: str,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            store.delete_slot(slot_id, actor_ref=claims["student_ref"])
+            return {"deleted": True}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/support-items", status_code=status.HTTP_201_CREATED)
+    async def adviser_create_support_item(
+        body: AdviserSupportItemInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        item = store.create_support_item(
+            category=body.category,
+            title=body.title,
+            description=body.description,
+            contact_label=body.contact_label,
+            contact_value=body.contact_value,
+            is_urgent=body.is_urgent,
+            sort_order=body.sort_order,
+            actor_ref=claims["student_ref"],
+        )
+        return {"item": item}
+
+    @app.put("/api/adviser/support-items/{item_id}")
+    async def adviser_update_support_item(
+        item_id: str,
+        body: AdviserSupportItemInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            item = store.update_support_item(
+                item_id,
+                category=body.category,
+                title=body.title,
+                description=body.description,
+                contact_label=body.contact_label,
+                contact_value=body.contact_value,
+                is_urgent=body.is_urgent,
+                sort_order=body.sort_order,
+                actor_ref=claims["student_ref"],
+            )
+            return {"item": item}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/adviser/support-items/{item_id}")
+    async def adviser_delete_support_item(
+        item_id: str,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            store.delete_support_item(item_id, actor_ref=claims["student_ref"])
+            return {"deleted": True}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/requests/{request_id}/offer-resource")
+    async def adviser_offer_resource(
+        request_id: str,
+        body: AdviserOfferResourceInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.offer_resource_by_adviser(
+                claims["student_ref"], request_id, body.support_item_id
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/adviser/requests/{request_id}/request-clarification")
     async def adviser_request_clarification(
         request_id: str,
@@ -614,6 +762,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/demo/adviser/set-priority", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_set_priority(body: DemoSetPriorityInput) -> dict[str, Any]:
+        user = store.users_by_ref.get(body.student_ref)
+        if not user:
+            raise HTTPException(status_code=404, detail="student_not_found")
+        wl = store.waitlist.get(user.id)
+        if not wl:
+            raise HTTPException(status_code=404, detail="waitlist_entry_not_found")
+        wl.adviser_priority = body.priority
+        store.audit.append(
+            occurred_at=store.clock.now(),
+            actor_ref="adviser:demo",
+            action="adviser.priority_updated",
+            entity_type="waitlist_entry",
+            entity_id=wl.id,
+            metadata={"student_ref": body.student_ref, "priority": body.priority},
+        )
+        return {"student_ref": body.student_ref, "adviser_priority": body.priority}
+
+    @app.post("/api/demo/adviser/seed-samples", dependencies=[Depends(require_demo_access)])
+    async def demo_adviser_seed_samples() -> dict[str, Any]:
+        return await store.seed_adviser_demo_samples()
 
     @app.post("/api/demo/adviser/decline-share", dependencies=[Depends(require_demo_access)])
     async def demo_decline_share(body: AdviserDeclineShareInput) -> dict[str, Any]:
