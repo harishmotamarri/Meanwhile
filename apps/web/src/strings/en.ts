@@ -162,7 +162,7 @@ export const STRINGS = {
       no_explicit_risk_signals: 'No explicit risk signals in the available text',
     },
     providers: {
-      groq: 'Groq AI analysis',
+      groq: 'AI analysis',
       local_demo: 'Local demo analysis',
       local_fallback: 'Local fallback analysis',
       local_safety: 'Local safety analysis',
@@ -309,7 +309,7 @@ export const STRINGS = {
     callConfirmBody: 'Your phone app will open so you can place the call.',
     cancelCall: 'Cancel',
     callNow: 'Call now',
-    
+
   },
   withdraw: {
     heading: 'Leave the waiting list',

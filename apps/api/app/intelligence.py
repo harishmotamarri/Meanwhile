@@ -282,7 +282,7 @@ def _parse_groq_analysis(
     parsed["analysisProvider"] = "groq"
     parsed["analysisWarning"] = None
     parsed["explanation"] = (
-        "Groq summarizes language indicators; crisis screening and risk prioritization use "
+        "Ai summarizes language indicators; crisis screening and risk prioritization use "
         "separate local rules. This is not a diagnosis or complete safety assessment."
     )
     return parsed

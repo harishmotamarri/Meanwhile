@@ -46,7 +46,7 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
             .map(
               (basis) =>
                 STRINGS.intelligence.riskBasis[
-                  basis as keyof typeof STRINGS.intelligence.riskBasis
+                basis as keyof typeof STRINGS.intelligence.riskBasis
                 ] ?? basis,
             )
             .join(' · ')}
@@ -74,8 +74,8 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
           <dd className="mt-0.5 text-[#132620]">
             {result.emotions.length > 0
               ? result.emotions
-                  .map((emotion) => `${emotion.label} (${emotion.evidence.join(', ')})`)
-                  .join('; ')
+                .map((emotion) => `${emotion.label} (${emotion.evidence.join(', ')})`)
+                .join('; ')
               : STRINGS.intelligence.noEmotion}
           </dd>
         </div>
@@ -84,8 +84,8 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
           <dd className="mt-0.5 text-[#132620]">
             {result.keywords.length > 0
               ? result.keywords
-                  .map((group) => `${group.category}: ${group.terms.join(', ')}`)
-                  .join('; ')
+                .map((group) => `${group.category}: ${group.terms.join(', ')}`)
+                .join('; ')
               : STRINGS.intelligence.noKeywords}
           </dd>
         </div>
@@ -106,11 +106,7 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
           {STRINGS.intelligence.analysisWarningLabel}: {result.analysisWarning}
         </p>
       )}
-      <p className="mt-3 border-t border-[#d8e5e0] pt-3 text-xs leading-relaxed text-[#52655e]">
-        {result.crisis.phraseMatched
-          ? STRINGS.intelligence.crisisMatched
-          : STRINGS.intelligence.noCrisisPhrase}
-      </p>
+
       <p className="mt-2 text-xs leading-relaxed text-[#52655e]">{result.explanation}</p>
     </section>
   );
