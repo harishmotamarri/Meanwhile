@@ -1300,6 +1300,19 @@ class MeanwhileStore:
                 for t in self.sn.tasks
                 if t.get("request_id") == req.id or (t.get("user_id") == user.id and t.get("status") != "resolved")
             ]
+            approved_wellbeing_share = next(
+                (
+                    s
+                    for s in all_shares
+                    if s.recipient_code == "wellbeing" and s.approved_text and s.status != "withheld"
+                ),
+                None,
+            )
+            active_linked_tasks = [t for t in linked_tasks if t.get("status") != "resolved"]
+            join_waitlist_available = bool(approved_wellbeing_share) and (
+                wl is None or wl.status in ("awaiting_approval", "withdrawn")
+            )
+            prioritize_recommended = bool(wl and wl.worse_flag)
             return {
                 "request_id": req.id,
                 "status": req.status,
@@ -1328,6 +1341,26 @@ class MeanwhileStore:
                         s["recipient_code"] for s in visible_shares if s["recipient_code"] != "other"
                     ],
                     "withheld_count": withheld_count,
+                },
+                "smart_actions": {
+                    "join_waitlist": {
+                        "available": join_waitlist_available,
+                        "basis": "approved_wellbeing_share" if approved_wellbeing_share else None,
+                    },
+                    "notify_adviser": {
+                        "active": bool(active_linked_tasks),
+                        "active_tasks": len(active_linked_tasks),
+                        "basis": "open_adviser_tasks" if active_linked_tasks else None,
+                    },
+                    "offer_resources": {
+                        "available": any(not item.is_placeholder for item in self.support_items),
+                        "basis": "support_directory",
+                    },
+                    "prioritize_slot": {
+                        "recommended": prioritize_recommended,
+                        "current_priority": wl.adviser_priority if wl else None,
+                        "basis": "worse_checkin" if prioritize_recommended else None,
+                    },
                 },
                 "approved_shares": visible_shares,
                 "tasks": linked_tasks,

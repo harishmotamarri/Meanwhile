@@ -276,8 +276,33 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     },
   ];
 
+  const approvedWellbeingShare =
+    requestDetail?.approved_shares.some(
+      (share) =>
+        share.recipient_code === 'wellbeing' &&
+        Boolean(share.approved_text) &&
+        share.status !== 'withheld',
+    ) ?? false;
+  const smartActions = requestDetail?.smart_actions;
+  const joinWaitlistAvailable =
+    smartActions?.join_waitlist?.available ??
+    (approvedWellbeingShare &&
+      !requestDetail?.safety_flagged &&
+      (!requestDetail?.waitlist ||
+        requestDetail.waitlist.status === 'awaiting_approval' ||
+        requestDetail.waitlist.status === 'withdrawn'));
+  const activeTaskCount =
+    smartActions?.notify_adviser?.active_tasks ??
+    requestDetail?.tasks.filter((task) => task.status !== 'resolved').length ??
+    0;
+  const notifyAdviserActive = smartActions?.notify_adviser?.active ?? activeTaskCount > 0;
+  const offerResourcesAvailable =
+    smartActions?.offer_resources?.available ?? supportItems.length > 0;
+  const prioritizeSlotRecommended =
+    smartActions?.prioritize_slot?.recommended ?? Boolean(requestDetail?.waitlist?.worse_flag);
+
   const canApproveWaitlist =
-    Boolean(requestDetail?.smart_actions.join_waitlist.available) &&
+    joinWaitlistAvailable &&
     (!requestDetail?.waitlist ||
       requestDetail.waitlist.status === 'awaiting_approval' ||
       requestDetail.waitlist.status === 'withdrawn' ||
@@ -703,17 +728,17 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                     </div>
                     <ul className="space-y-2 text-xs leading-relaxed text-[#52655e]">
                       <li>
-                        {requestDetail.smart_actions.join_waitlist.available
+                        {joinWaitlistAvailable
                           ? STRINGS.adviserPortal.joinWaitlistSuggestion
                           : STRINGS.adviserPortal.noJoinWaitlistSuggestion}
                       </li>
                       <li>
-                        {requestDetail.smart_actions.notify_adviser.active
-                          ? `${STRINGS.adviserPortal.notifyAdviserSuggestion} (${requestDetail.smart_actions.notify_adviser.active_tasks})`
+                        {notifyAdviserActive
+                          ? `${STRINGS.adviserPortal.notifyAdviserSuggestion} (${activeTaskCount})`
                           : STRINGS.adviserPortal.noNotifyAdviserSuggestion}
                       </li>
                       <li>
-                        {requestDetail.smart_actions.prioritize_slot.recommended
+                        {prioritizeSlotRecommended
                           ? STRINGS.adviserPortal.prioritizeSlotSuggestion
                           : STRINGS.adviserPortal.noPrioritizeSlotSuggestion}
                       </li>
@@ -764,7 +789,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                             type="button"
                             disabled={
                               busy || loadingSupportItems || !selectedSupportItemId ||
-                              !requestDetail.smart_actions.offer_resources.available
+                              !offerResourcesAvailable
                             }
                             onClick={() =>
                               void runAdviserAction(

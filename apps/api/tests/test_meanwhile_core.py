@@ -102,6 +102,15 @@ class MeanwhileBackendTests(unittest.TestCase):
         detail = self.store.get_adviser_request_detail(res["request_id"])
         self.assertEqual(detail["consent_summary"]["withheld_count"], 1)
         self.assertFalse(any(s["recipient_code"] == "academic" for s in detail["approved_shares"]))
+        self.assertTrue(detail["smart_actions"]["join_waitlist"]["available"])
+        self.assertEqual(
+            detail["smart_actions"]["join_waitlist"]["basis"],
+            "approved_wellbeing_share",
+        )
+        self.assertEqual(
+            detail["smart_actions"]["offer_resources"]["basis"],
+            "support_directory",
+        )
 
         # Immutable once approved (unless adviser explicitly requests clarification)
         wb_id = next(s["id"] for s in shares if s["recipient_code"] == "wellbeing")

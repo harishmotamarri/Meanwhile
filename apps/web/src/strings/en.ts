@@ -263,6 +263,10 @@ export const STRINGS = {
       'If you feel unsafe or in immediate distress, please reach out to a live responder now. These contacts work anytime without waiting.',
     callPrefix: 'Call / Contact:',
     returnButton: 'Return to Meanwhile',
+    callConfirmTitle: 'Call this number?',
+    callConfirmBody: 'Your phone app will open so you can place the call.',
+    cancelCall: 'Cancel',
+    callNow: 'Call now',
     
   },
   withdraw: {
