@@ -10,6 +10,25 @@ export interface StudentUser {
   mock_auth?: boolean;
 }
 
+export interface IntelligenceResult {
+  sentiment: {
+    label: 'positive' | 'mixed' | 'neutral' | 'negative';
+    evidence: string[];
+  };
+  emotions: Array<{ label: string; evidence: string[] }>;
+  crisis: { phraseMatched: boolean; method: 'fixed_phrase_check' };
+  keywords: Array<{ category: string; terms: string[] }>;
+  behaviorTrend: {
+    label: 'insufficient_history' | 'steady' | 'improving' | 'more_difficult' | 'mixed';
+    checkinsAnalyzed: number;
+  };
+  supportStatus: {
+    category: 'not_assessed' | 'checkin_recorded' | 'adviser_follow_up' | 'urgent_support';
+    basis: 'no_explicit_signal' | 'student_checkin' | 'fixed_phrase_check';
+  };
+  explanation: string;
+}
+
 export interface RequestShare {
   id: string;
   request_id: string;
@@ -228,6 +247,26 @@ export interface AdviserRequestDetail {
   consent_summary: {
     approved_recipients: string[];
     withheld_count: number;
+  };
+  smart_actions: {
+    join_waitlist: {
+      available: boolean;
+      basis: 'approved_wellbeing_share' | null;
+    };
+    notify_adviser: {
+      active: boolean;
+      active_tasks: number;
+      basis: 'open_adviser_tasks' | null;
+    };
+    offer_resources: {
+      available: boolean;
+      basis: 'support_directory';
+    };
+    prioritize_slot: {
+      recommended: boolean;
+      current_priority: 'standard' | 'high' | null;
+      basis: 'worse_checkin' | null;
+    };
   };
   approved_shares: Array<{
     id: string;

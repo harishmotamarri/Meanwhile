@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { AppendOnlyAuditChain } from './audit';
 import { BlockCode, VirtualClock, addWorkingDays } from './clock';
 import { URGENT_HELPLINES, UrgentHelpline, evaluateSafety } from './safety';
+import { analyzeStudentText } from './intelligence';
 import { SnAdapter, SnTaskPriority, SnTaskRecord, SnTaskStatus } from './snAdapter';
 import { sanitizeDepartmentDraft, splitStudentRequest } from './splitter';
 
@@ -173,7 +174,7 @@ export class MeanwhileStore {
     this.groqApiKey = opts.groqApiKey ?? '';
     this.groqModel = opts.groqModel ?? 'llama-3.3-70b-versatile';
     this.groqTimeoutMs = opts.groqTimeoutMs ?? 8000;
-    this.seed();
+    if (process.env.NODE_ENV === 'test') this.seed();
   }
 
   private availKey(dayOfWeek: number, blockCode: BlockCode): string {
@@ -662,6 +663,7 @@ export class MeanwhileStore {
         request_id: string;
         status: string;
         used_fallback: boolean;
+        intelligence: ReturnType<typeof analyzeStudentText>;
         shares: Array<Record<string, unknown>>;
       }
   > {
@@ -696,6 +698,10 @@ export class MeanwhileStore {
       return { safety_triggered: true, urgent_helplines: URGENT_HELPLINES, request_id: reqId };
     }
 
+    const intelligence = analyzeStudentText(
+      rawText,
+      this.checkins.filter((checkin) => checkin.user_id === userId),
+    );
     const splitOut = await splitStudentRequest(rawText, {
       groqMode: this.groqMode,
       groqApiKey: this.groqApiKey,
@@ -759,6 +765,7 @@ export class MeanwhileStore {
       request_id: reqId,
       status: 'pending_consent',
       used_fallback: splitOut.used_fallback,
+      intelligence,
       shares: sharesPayload,
     };
   }
@@ -1105,6 +1112,11 @@ export class MeanwhileStore {
       safety_flagged: false,
       created_at: now,
     };
+    const intelligence = analyzeStudentText(
+      noteText ?? '',
+      [...this.checkins.filter((checkin) => checkin.user_id === userId), chk],
+      mood,
+    );
     this.checkins.push(chk);
     this.audit.append({
       occurredAt: now,
@@ -1137,6 +1149,7 @@ export class MeanwhileStore {
       mood,
       tier: tierOf(wl),
       sla_task: slaTask,
+      intelligence,
     };
   }
 
@@ -1821,6 +1834,22 @@ export class MeanwhileStore {
     const linkedTasks = this.sn.tasks.filter(
       (t) => t.request_id === req.id || (t.user_id === user.id && t.status !== 'resolved'),
     );
+    const activeTasks = linkedTasks.filter((task) => task.status !== 'resolved');
+    const approvedWellbeing = allShares.some(
+      (share) =>
+        share.recipient_code === 'wellbeing' &&
+        Boolean(share.approved_text) &&
+        ['approved', 'sent', 'clarification_requested'].includes(share.status),
+    );
+    const canJoinWaitlist =
+      !req.safety_flagged &&
+      approvedWellbeing &&
+      (!wl || wl.status === 'awaiting_approval' || wl.status === 'withdrawn');
+    const prioritizeSlot = wl
+      ? ['waiting', 'offered'].includes(wl.status) &&
+        (wl.worse_flag || wl.last_checkin_mood === 'worse') &&
+        wl.adviser_priority !== 'high'
+      : false;
 
     return {
       request_id: req.id,
@@ -1849,9 +1878,51 @@ export class MeanwhileStore {
           .map((s) => s.recipient_code),
         withheld_count: withheldCount,
       },
+      smart_actions: {
+        join_waitlist: {
+          available: canJoinWaitlist,
+          basis: canJoinWaitlist ? 'approved_wellbeing_share' : null,
+        },
+        notify_adviser: {
+          active: activeTasks.length > 0,
+          active_tasks: activeTasks.length,
+          basis: activeTasks.length > 0 ? 'open_adviser_tasks' : null,
+        },
+        offer_resources: { available: true, basis: 'support_directory' },
+        prioritize_slot: {
+          recommended: prioritizeSlot,
+          current_priority: wl?.adviser_priority ?? null,
+          basis: prioritizeSlot ? 'worse_checkin' : null,
+        },
+      },
       approved_shares: visibleShares,
       tasks: linkedTasks,
     };
+  }
+
+  offerResourceByAdviser(
+    adviserRef: string,
+    requestId: string,
+    item: SupportItemRec,
+  ): Record<string, unknown> {
+    const req = this.requests.get(requestId);
+    if (!req) throw new Error('request_not_found');
+
+    const notification = this.addNotification(
+      req.user_id,
+      'support_resource_offered',
+      'A support resource was shared with you',
+      `${item.title}: ${item.description} Contact: ${item.contact_label} - ${item.contact_value}`,
+    );
+    this.audit.append({
+      occurredAt: this.clock.now(),
+      actorRef: `adviser:${adviserRef}`,
+      action: 'adviser.resource_offered',
+      entityType: 'support_item',
+      entityId: item.id,
+      metadata: { request_id: requestId, category: item.category },
+    });
+    return { offered: true, notification_id: notification.id };
   }
 
   async approveWaitlistByAdviser(

@@ -17,6 +17,7 @@ import { STRINGS } from './strings/en';
 import type {
   ActiveOffer,
   BriefItem,
+  IntelligenceResult,
   NotificationItem,
   RequestShare,
   StudentUser,
@@ -25,7 +26,9 @@ import type {
 } from './types';
 
 const BriefPage = lazy(() => import('./pages/BriefPage'));
-const DemoConsolePage = lazy(() => import('./pages/DemoConsolePage'));
+const DemoConsolePage = import.meta.env.DEV
+  ? lazy(() => import('./pages/DemoConsolePage'))
+  : null;
 const AdviserWorkspacePage = lazy(() => import('./pages/AdviserWorkspacePage'));
 
 const VALID_ROUTES: AppRoute[] = [
@@ -39,7 +42,7 @@ const VALID_ROUTES: AppRoute[] = [
   '/brief',
   '/withdraw',
   '/urgent',
-  '/demo',
+  ...(import.meta.env.DEV ? ['/demo' as AppRoute] : []),
 ];
 
 function parseRoute(pathname: string): AppRoute {
@@ -62,6 +65,7 @@ export default function App() {
   const [draftRequest, setDraftRequest] = useState<{
     requestId: string;
     shares: RequestShare[];
+    intelligence?: IntelligenceResult;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
@@ -172,7 +176,11 @@ export default function App() {
         navigate('/urgent');
         return;
       }
-      setDraftRequest({ requestId: res.request_id, shares: res.shares ?? [] });
+      setDraftRequest({
+        requestId: res.request_id,
+        shares: res.shares ?? [],
+        intelligence: res.intelligence,
+      });
       await refreshStudentState();
       navigate('/consent');
     } catch (err) {
@@ -191,7 +199,12 @@ export default function App() {
         navigate('/urgent');
         return;
       }
-      setDraftRequest({ requestId: res.request_id, shares: res.shares ?? [] });
+      setDraftRequest((current) => ({
+        requestId: res.request_id,
+        shares: res.shares ?? [],
+        intelligence:
+          current?.requestId === res.request_id ? current.intelligence : undefined,
+      }));
       await refreshStudentState();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
@@ -283,10 +296,12 @@ export default function App() {
       <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         {route === '/urgent' ? (
           <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
-        ) : route === '/demo' ? (
-          <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
-            <DemoConsolePage onStateMutated={refreshStudentState} />
-          </Suspense>
+        ) : import.meta.env.DEV && route === '/demo' ? (
+          DemoConsolePage && (
+            <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
+              <DemoConsolePage onStateMutated={refreshStudentState} />
+            </Suspense>
+          )
         ) : route === '/support' ? (
           <SupportPage items={supportItems} />
         ) : !user ? (
@@ -306,6 +321,7 @@ export default function App() {
             key={`${draftRequest.requestId}:${draftRequest.shares.map((s) => `${s.status}:${s.clarification_note ?? ''}`).join(',')}`}
             requestId={draftRequest.requestId}
             shares={draftRequest.shares}
+            intelligence={draftRequest.intelligence}
             onApproveDecisions={handleApproveDecisions}
             onDiscardRequest={handleDiscardRequest}
             onBackHome={() => navigate('/')}

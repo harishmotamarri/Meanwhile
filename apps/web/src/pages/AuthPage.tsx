@@ -1,14 +1,7 @@
 import { Info, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { api, type AuthProfile } from '../lib/api';
 import { STRINGS } from '../strings/en';
-
-const ADVISER_PROFILES = [
-  {
-    ref: 'ADV-MEERA-S',
-    name: 'Meera Sharma',
-    note: 'Wellbeing Adviser · Role x_mw.adviser',
-  },
-];
 
 interface AuthPageProps {
   onLogin: (studentRef: string) => Promise<void>;
@@ -18,10 +11,36 @@ interface AuthPageProps {
 
 export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
   const [accountRole, setAccountRole] = useState<'student' | 'adviser'>('student');
-  const [selectedAdviserRef, setSelectedAdviserRef] = useState('ADV-MEERA-S');
+  const [profiles, setProfiles] = useState<AuthProfile[]>([]);
+  const [selectedRef, setSelectedRef] = useState('');
+  const [profilesLoading, setProfilesLoading] = useState(true);
+  const [profilesError, setProfilesError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const activeRef = accountRole === 'adviser' ? selectedAdviserRef : 'STU-AISHA';
+  useEffect(() => {
+    let active = true;
+    api.getAuthProfiles()
+      .then(({ profiles: loaded }) => {
+        if (!active) return;
+        setProfiles(loaded);
+        setSelectedRef(loaded.find((profile) => profile.role === 'student')?.student_ref ?? '');
+      })
+      .catch(() => {
+        if (active) setProfilesError('Unable to load profiles. Check the configured application database.');
+      })
+      .finally(() => {
+        if (active) setProfilesLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const visibleProfiles = useMemo(
+    () => profiles.filter((profile) => profile.role === accountRole),
+    [profiles, accountRole],
+  );
+  const activeRef = visibleProfiles.some((profile) => profile.student_ref === selectedRef)
+    ? selectedRef
+    : visibleProfiles[0]?.student_ref ?? '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,40 +104,34 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
           </div>
         </div>
 
-        {accountRole === 'student' ? (
-          <>
-            <span className="block text-sm font-semibold text-[#132620]">
-              {STRINGS.auth.studentLabel}
-            </span>
-            <div className="mt-2 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-3">
-              <p className="text-sm font-semibold text-[#132620]">Aisha Khan</p>
-              <p className="mt-0.5 font-mono-num text-xs text-[#52655e]">STU-AISHA</p>
-            </div>
-          </>
-        ) : (
-          <>
-            <label
-              htmlFor="adviser-profile-select"
-              className="block text-sm font-semibold text-[#132620]"
-            >
-              {STRINGS.auth.adviserLabel}
-            </label>
-            <select
-              id="adviser-profile-select"
-              value={selectedAdviserRef}
-              onChange={(e) => setSelectedAdviserRef(e.target.value)}
-              className="mt-2 block min-h-[44px] w-full rounded-lg border border-[#e1e6e3] bg-white px-3.5 py-2 text-sm text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-            >
-              {ADVISER_PROFILES.map((p) => (
-                <option key={p.ref} value={p.ref}>
-                  {p.name} ({p.ref}) — {p.note}
-                </option>
-              ))}
-            </select>
-            <p className="mt-2.5 text-xs leading-relaxed text-[#52655e]">
-              {STRINGS.auth.adviserHint}
-            </p>
-          </>
+        <label
+          htmlFor="account-profile-select"
+          className="block text-sm font-semibold text-[#132620]"
+        >
+          {accountRole === 'student' ? STRINGS.auth.studentLabel : STRINGS.auth.adviserLabel}
+        </label>
+        <select
+          id="account-profile-select"
+          value={activeRef}
+          onChange={(e) => setSelectedRef(e.target.value)}
+          disabled={profilesLoading || visibleProfiles.length === 0}
+          className="mt-2 block min-h-[44px] w-full rounded-lg border border-[#e1e6e3] bg-white px-3.5 py-2 text-sm text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+        >
+          {visibleProfiles.map((profile) => (
+            <option key={profile.id} value={profile.student_ref}>
+              {profile.display_name} ({profile.student_ref})
+            </option>
+          ))}
+        </select>
+        {profilesLoading && <p className="mt-2 text-xs text-[#52655e]">Loading profiles…</p>}
+        {!profilesLoading && !profilesError && visibleProfiles.length === 0 && (
+          <p className="mt-2 text-xs text-[#52655e]">No profiles are configured for this role.</p>
+        )}
+        {profilesError && <p role="alert" className="mt-2 text-sm text-[#991b1b]">{profilesError}</p>}
+        {accountRole === 'adviser' && (
+          <p className="mt-2.5 text-xs leading-relaxed text-[#52655e]">
+            {STRINGS.auth.adviserHint}
+          </p>
         )}
 
         {errorMsg && (
@@ -129,7 +142,7 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
 
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || profilesLoading || !activeRef}
           className="mt-5 min-h-[44px] w-full rounded-lg bg-[#1a6354] px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#144f43] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
         >
           {busy
@@ -148,16 +161,18 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
         </div>
       </form>
 
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-5 py-4 sm:flex-row sm:items-center">
-        <p className="text-xs text-[#52655e]">{STRINGS.auth.demoOperatorHint}</p>
-        <button
-          type="button"
-          onClick={onOpenDemo}
-          className="min-h-[40px] shrink-0 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-2 text-xs font-semibold text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-        >
-          {STRINGS.auth.openDemoButton}
-        </button>
-      </div>
+      {import.meta.env.DEV && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-5 py-4 sm:flex-row sm:items-center">
+          <p className="text-xs text-[#52655e]">{STRINGS.auth.demoOperatorHint}</p>
+          <button
+            type="button"
+            onClick={onOpenDemo}
+            className="min-h-[40px] shrink-0 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-2 text-xs font-semibold text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+          >
+            {STRINGS.auth.openDemoButton}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

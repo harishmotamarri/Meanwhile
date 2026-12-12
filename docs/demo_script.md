@@ -1,6 +1,6 @@
 # Meanwhile 7-Minute Hero Demo Script
 
-1. **Reset & Baseline (`/demo`)**: Open `/demo` and click **Reset & Seed Demo** (`8` students, `12` slots, `8` campus support items, virtual clock at `2026-12-11 09:30 IST`).
+1. **Reset & Baseline (`/demo`)**: In a development server, open `/demo` and click **Reset & Seed Demo** (`8` students, `12` slots, `8` campus support items, virtual clock at `2026-12-11 09:30 IST`). Reload the sign-in page so its development profile list reflects the reset fixtures.
 2. **Aisha Sign-In (`/`)**: Sign in as **Aisha Khan (`STU-AISHA`)** via one-click mock login.
 3. **Intake & Consent Split (`/intake` -> `/consent`)**: Submit Aisha's message mentioning overwhelm with sleep, an upcoming coursework deadline, and hostel noise. Show the split into Wellbeing + Academic + Accommodation drafts, with Academic & Accommodation stripped of health terms (`<= 200` chars, third-person). Edit Academic note and approve Wellbeing + Academic; withhold Accommodation.
 4. **Availability (`/availability`)**: Set Aisha's Mon–Fri `Asia/Kolkata` blocks (Monday Morning, Tuesday Midday, Wednesday Morning).

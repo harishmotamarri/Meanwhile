@@ -4,11 +4,13 @@ import { usePolling } from '../hooks/usePolling';
 import { api } from '../lib/api';
 import { formatIstDateTime } from '../lib/time';
 import { STRINGS } from '../strings/en';
+import { AdviserResourceAdmin } from '../components/AdviserResourceAdmin';
 import type {
   AdviserQueueResponse,
   AdviserRequestDetail,
   AdviserTask,
   AdviserTaskCategory,
+  SupportItem,
   StudentUser,
 } from '../types';
 
@@ -52,6 +54,10 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     requestId: string;
     detail: AdviserRequestDetail;
   } | null>(null);
+  const [supportItems, setSupportItems] = useState<SupportItem[]>([]);
+  const [selectedSupportItemId, setSelectedSupportItemId] = useState('');
+  const [loadingSupportItems, setLoadingSupportItems] = useState(false);
+  const [supportItemError, setSupportItemError] = useState(false);
 
   const [draftNoteByKey, setDraftNoteByKey] = useState<Record<string, string>>({});
   const [priorityByKey, setPriorityByKey] = useState<Record<string, boolean>>({});
@@ -149,14 +155,35 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   const requestDetail =
     activeRequestId && fetchedDetail?.requestId === activeRequestId ? fetchedDetail.detail : null;
 
+  const loadSupportItems = useCallback(async () => {
+    setLoadingSupportItems(true);
+    setSupportItemError(false);
+    try {
+      const { items } = await api.getSupportItems();
+      const activeItems = items.filter((item) => !item.is_placeholder);
+      setSupportItems(activeItems);
+      setSelectedSupportItemId((current) =>
+        activeItems.some((item) => item.id === current) ? current : (activeItems[0]?.id ?? ''),
+      );
+    } catch {
+      setSupportItemError(true);
+    } finally {
+      setLoadingSupportItems(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeRequestId) void loadSupportItems();
+  }, [activeRequestId, loadSupportItems]);
+
   const stateKey = selectedTask?.task_id ?? (activeRequestId ? `req:${activeRequestId}` : 'none');
 
   const internalNotesInput = draftNoteByKey[stateKey] ?? selectedTask?.internal_notes ?? '';
   const highPriorityToggle =
     priorityByKey[stateKey] ??
-    (selectedTask
-      ? selectedTask.priority === 'high'
-      : requestDetail?.waitlist?.adviser_priority === 'high');
+    (requestDetail?.waitlist
+      ? requestDetail.waitlist.adviser_priority === 'high'
+      : selectedTask?.priority === 'high');
 
   const runAdviserAction = async (fn: () => Promise<unknown>, successMessage: string) => {
     setBusy(true);
@@ -250,7 +277,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   ];
 
   const canApproveWaitlist =
-    Boolean(requestDetail) &&
+    Boolean(requestDetail?.smart_actions.join_waitlist.available) &&
     (!requestDetail?.waitlist ||
       requestDetail.waitlist.status === 'awaiting_approval' ||
       requestDetail.waitlist.status === 'withdrawn' ||
@@ -258,6 +285,9 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     requestDetail?.waitlist?.status !== 'waiting' &&
     requestDetail?.waitlist?.status !== 'offered' &&
     requestDetail?.waitlist?.status !== 'booked';
+  const canSetPriority =
+    Boolean(requestDetail?.waitlist) &&
+    ['waiting', 'offered'].includes(requestDetail?.waitlist?.status ?? '');
 
   return (
     <section aria-labelledby="adviser-portal-heading" className="mx-auto max-w-6xl space-y-6">
@@ -290,6 +320,8 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
           <span>{STRINGS.adviserPortal.refreshButton}</span>
         </button>
       </div>
+
+      <AdviserResourceAdmin />
 
       {/* Single-elevation 5-column KPI Summary Strip */}
       <div className="grid grid-cols-2 divide-y divide-[#e1e6e3] overflow-hidden rounded-xl border border-[#e1e6e3] bg-white sm:grid-cols-5 sm:divide-x sm:divide-y-0">
@@ -653,6 +685,113 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                   </div>
                 )}
 
+                {requestDetail && (
+                  <section
+                    aria-labelledby="adviser-smart-actions-heading"
+                    className="space-y-3 rounded-lg border border-[#d8e5df] bg-[#f7faf8] p-4"
+                  >
+                    <div className="space-y-1">
+                      <h4
+                        id="adviser-smart-actions-heading"
+                        className="text-sm font-bold text-[#132620]"
+                      >
+                        {STRINGS.adviserPortal.smartActionsHeading}
+                      </h4>
+                      <p className="text-xs leading-relaxed text-[#52655e]">
+                        {STRINGS.adviserPortal.smartActionsNotice}
+                      </p>
+                    </div>
+                    <ul className="space-y-2 text-xs leading-relaxed text-[#52655e]">
+                      <li>
+                        {requestDetail.smart_actions.join_waitlist.available
+                          ? STRINGS.adviserPortal.joinWaitlistSuggestion
+                          : STRINGS.adviserPortal.noJoinWaitlistSuggestion}
+                      </li>
+                      <li>
+                        {requestDetail.smart_actions.notify_adviser.active
+                          ? `${STRINGS.adviserPortal.notifyAdviserSuggestion} (${requestDetail.smart_actions.notify_adviser.active_tasks})`
+                          : STRINGS.adviserPortal.noNotifyAdviserSuggestion}
+                      </li>
+                      <li>
+                        {requestDetail.smart_actions.prioritize_slot.recommended
+                          ? STRINGS.adviserPortal.prioritizeSlotSuggestion
+                          : STRINGS.adviserPortal.noPrioritizeSlotSuggestion}
+                      </li>
+                    </ul>
+
+                    <div className="space-y-2 border-t border-[#d8e5df] pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="adviser-support-resource"
+                          className="text-xs font-semibold text-[#132620]"
+                        >
+                          {STRINGS.adviserPortal.offerResourceLabel}
+                        </label>
+                        <button
+                          type="button"
+                          disabled={loadingSupportItems || busy}
+                          onClick={() => void loadSupportItems()}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#d8e5df] bg-white px-2.5 text-xs font-medium text-[#1a6354] disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${loadingSupportItems ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          {STRINGS.adviserPortal.refreshResourcesButton}
+                        </button>
+                      </div>
+                      {supportItemError && (
+                        <p role="alert" className="text-xs text-[#991b1b]">
+                          {STRINGS.adviserPortal.resourceLoadFailed}
+                        </p>
+                      )}
+                      {supportItems.length > 0 ? (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <select
+                            id="adviser-support-resource"
+                            value={selectedSupportItemId}
+                            onChange={(event) => setSelectedSupportItemId(event.target.value)}
+                            disabled={loadingSupportItems || busy}
+                            className="min-h-[40px] flex-1 rounded-lg border border-[#e1e6e3] bg-white px-3 text-xs text-[#132620]"
+                          >
+                            {supportItems.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.title} ({item.category})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={
+                              busy || loadingSupportItems || !selectedSupportItemId ||
+                              !requestDetail.smart_actions.offer_resources.available
+                            }
+                            onClick={() =>
+                              void runAdviserAction(
+                                () =>
+                                  api.adviserOfferResource(
+                                    requestDetail.request_id,
+                                    selectedSupportItemId,
+                                  ),
+                                STRINGS.adviserPortal.resourceOfferDone,
+                              )
+                            }
+                            className="min-h-[40px] shrink-0 rounded-lg bg-[#1a6354] px-4 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-60"
+                          >
+                            {STRINGS.adviserPortal.offerResourceButton}
+                          </button>
+                        </div>
+                      ) : (
+                        !supportItemError && (
+                          <p className="text-xs text-[#52655e]">
+                            {STRINGS.adviserPortal.noResourcesAvailable}
+                          </p>
+                        )
+                      )}
+                    </div>
+                  </section>
+                )}
+
                 {/* Adviser Actions Form */}
                 <div className="space-y-4">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-[#132620]">
@@ -714,7 +853,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                           >
                             {STRINGS.demo.adviserApproveWaitlistBtn}
                           </button>
-                        ) : (
+                        ) : canSetPriority ? (
                           <button
                             type="button"
                             disabled={busy}
@@ -733,7 +872,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                           >
                             {STRINGS.adviserPortal.savePriorityButton}
                           </button>
-                        )}
+                        ) : null}
                       </div>
 
                       {canApproveWaitlist && (

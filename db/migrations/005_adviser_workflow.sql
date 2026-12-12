@@ -84,12 +84,7 @@ CREATE TABLE IF NOT EXISTS adviser_tasks (
 CREATE INDEX IF NOT EXISTS idx_adviser_tasks_queue
   ON adviser_tasks (status, priority, sla_due_at, created_at);
 
--- 5. Seed institutional Wellbeing Adviser staff account (x_mw.adviser)
-INSERT INTO users (id, student_ref, display_name, email, role, is_minor) VALUES
-  ('10000000-0000-0000-0000-000000000099', 'ADV-MEERA-S', 'Meera Sharma (Adviser)', 'adviser.wellbeing@university.edu', 'adviser', FALSE)
-ON CONFLICT (id) DO NOTHING;
-
--- 6. RLS policies for adviser role (never exposing withheld shares or private checkin notes)
+-- 5. RLS policies for adviser role (never exposing withheld shares or private checkin notes)
 ALTER TABLE adviser_tasks ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY adviser_tasks_role_all ON adviser_tasks

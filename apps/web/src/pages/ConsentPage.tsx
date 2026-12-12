@@ -1,12 +1,14 @@
 import { Lock, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { IntelligenceSummary } from '../components/IntelligenceSummary';
 import { CHAR_LIMITS } from '../lib/limits';
 import { STRINGS } from '../strings/en';
-import type { RequestShare } from '../types';
+import type { IntelligenceResult, RequestShare } from '../types';
 
 interface ConsentPageProps {
   requestId: string;
   shares: RequestShare[];
+  intelligence?: IntelligenceResult;
   onApproveDecisions: (
     requestId: string,
     decisions: Array<{ share_id: string; decision: 'approve' | 'withhold'; edited_text?: string }>,
@@ -19,6 +21,7 @@ interface ConsentPageProps {
 export function ConsentPage({
   requestId,
   shares,
+  intelligence,
   onApproveDecisions,
   onDiscardRequest,
   onBackHome,
@@ -75,6 +78,8 @@ export function ConsentPage({
           {STRINGS.consent.subheading}
         </p>
       </div>
+
+      {intelligence && <IntelligenceSummary result={intelligence} />}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         {shares.map((share) => {

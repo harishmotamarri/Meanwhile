@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { addWorkingDays } from './clock';
 
 export interface SnEvent {
@@ -196,7 +197,7 @@ export class SnAdapter {
       return existing;
     }
 
-    const taskId = this.nextId(params.category === 'worse_checkin' ? 'sn-sla' : 'sn-task');
+    const taskId = crypto.randomUUID();
     const task: SnTaskRecord = {
       task_id: taskId,
       trigger_key: params.triggerKey,

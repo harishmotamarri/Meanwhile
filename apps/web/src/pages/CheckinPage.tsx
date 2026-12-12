@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { IntelligenceSummary } from '../components/IntelligenceSummary';
 import { CHAR_LIMITS, getCharacterLimitState } from '../lib/limits';
 import { STRINGS } from '../strings/en';
+import type { IntelligenceResult } from '../types';
 
 interface CheckinPageProps {
   onSubmitCheckin: (
@@ -9,6 +11,7 @@ interface CheckinPageProps {
   ) => Promise<{
     safety_triggered: boolean;
     mood?: string;
+    intelligence?: IntelligenceResult;
   }>;
   errorMsg: string | null;
 }
@@ -18,6 +21,7 @@ export function CheckinPage({ onSubmitCheckin, errorMsg }: CheckinPageProps) {
   const [noteText, setNoteText] = useState('');
   const [busy, setBusy] = useState(false);
   const [submittedMood, setSubmittedMood] = useState<string | null>(null);
+  const [intelligence, setIntelligence] = useState<IntelligenceResult | null>(null);
 
   const limits = getCharacterLimitState(noteText, 0, CHAR_LIMITS.checkinNoteMax);
 
@@ -30,6 +34,7 @@ export function CheckinPage({ onSubmitCheckin, errorMsg }: CheckinPageProps) {
       const res = await onSubmitCheckin(mood, noteText);
       if (!res.safety_triggered) {
         setSubmittedMood(mood);
+        setIntelligence(res.intelligence ?? null);
         setNoteText('');
       }
     } finally {
@@ -105,6 +110,7 @@ export function CheckinPage({ onSubmitCheckin, errorMsg }: CheckinPageProps) {
                   : STRINGS.checkin.submittedBanner}
               </p>
             )}
+            {intelligence && <IntelligenceSummary result={intelligence} />}
             {errorMsg && (
               <p role="alert" className="text-sm text-[#991b1b]">
                 {errorMsg}

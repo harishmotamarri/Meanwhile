@@ -131,6 +131,51 @@ export const STRINGS = {
     deleteDraftButton: 'Discard unapproved draft',
     backHomeButton: 'Back to home',
   },
+  intelligence: {
+    heading: 'Private text insights',
+    disclaimer:
+      'These approximate language indicators are shown only to you; they do not determine support, priority, or what is shared.',
+    supportStatus: 'Support status (not a clinical rating)',
+    supportStatuses: {
+      not_assessed: 'No support status inferred from your written text',
+      checkin_recorded: 'Your check-in was recorded',
+      adviser_follow_up: 'Adviser follow-up requested',
+      urgent_support: 'Urgent support route',
+    },
+    supportActions: {
+      not_assessed:
+        'Waitlist requests require your consent and adviser review. Support resources remain available from the Support directory.',
+      checkin_recorded:
+        'Your check-in alone does not change slot priority. You can always browse the Support directory.',
+      adviser_follow_up:
+        'Your explicit “Harder / worse” check-in requested adviser follow-up and existing waitlist priority handling. Appointment changes are not based on text analysis.',
+      urgent_support:
+        'The existing urgent phrase check matched text. Use Urgent help for immediate support; this check can miss things.',
+    },
+    sentiment: 'Tone estimate',
+    sentiments: {
+      positive: 'Positive indicators',
+      mixed: 'Mixed indicators',
+      neutral: 'No clear tone indicators',
+      negative: 'Difficult-feeling indicators',
+    },
+    emotions: 'Possible emotion cues',
+    noEmotion: 'No matching emotion terms',
+    keywords: 'Topics noticed',
+    noKeywords: 'No matching topic terms',
+    behaviorTrend: 'Recent check-in pattern',
+    trends: {
+      insufficient_history: 'Not enough check-ins to describe a pattern',
+      steady: 'Recent check-ins are consistent',
+      improving: 'Recent check-ins show a more positive pattern',
+      more_difficult: 'Recent check-ins show a more difficult pattern',
+      mixed: 'Recent check-ins vary',
+    },
+    crisisMatched:
+      'The fixed urgent-language check matched a phrase. If this describes an immediate safety concern, use Urgent help now.',
+    noCrisisPhrase:
+      'No phrase was matched by the fixed urgent-language check. This check can miss things; use Urgent help if you feel unsafe.',
+  },
   availability: {
     heading: 'Your weekly availability (Asia/Kolkata)',
     subheading:
@@ -354,6 +399,21 @@ export const STRINGS = {
     emptyQueueTitle: 'Your work queue is clear',
     emptyQueueFiltered: 'No queue items match the active filter or search query.',
     clearFilterButton: 'Show all open items',
+    smartActionsHeading: 'Suggested support actions',
+    smartActionsNotice:
+      'Suggestions use explicit workflow signals only. Nothing is sent or prioritized until you choose an action.',
+    joinWaitlistSuggestion: 'Approved wellbeing share is ready for adviser review and waitlist approval.',
+    noJoinWaitlistSuggestion: 'No eligible waitlist approval is available for this request.',
+    notifyAdviserSuggestion: 'Open adviser follow-up tasks need review.',
+    noNotifyAdviserSuggestion: 'There are no open adviser follow-up tasks for this request.',
+    prioritizeSlotSuggestion: 'A worse check-in was recorded. Review whether higher waitlist priority is appropriate.',
+    noPrioritizeSlotSuggestion: 'No worse check-in signal is recorded for a priority recommendation.',
+    offerResourceLabel: 'Choose a support resource',
+    refreshResourcesButton: 'Refresh resources',
+    offerResourceButton: 'Offer resource to student',
+    noResourcesAvailable: 'No active resources are available in the support directory.',
+    resourceOfferDone: 'Support resource shared with the student.',
+    resourceLoadFailed: 'Support resources could not be loaded.',
     savePriorityButton: 'Save priority & note',
     saveFollowupNoteButton: 'Save progress note',
     markResolvedButton: 'Mark resolved',

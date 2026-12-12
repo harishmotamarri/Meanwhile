@@ -80,9 +80,17 @@ describe('Meanwhile server end-to-end & acceptance checks', () => {
     const detail = store.getAdviserRequestDetail(intake.request_id) as {
       consent_summary: { withheld_count: number };
       approved_shares: Array<{ recipient_code: string }>;
+      smart_actions: {
+        join_waitlist: { available: boolean };
+        notify_adviser: { active: boolean; active_tasks: number };
+        prioritize_slot: { recommended: boolean };
+      };
     };
     expect(detail.consent_summary.withheld_count).toBe(1);
     expect(detail.approved_shares.some((s) => s.recipient_code === 'accommodation')).toBe(false);
+    expect(detail.smart_actions.join_waitlist.available).toBe(true);
+    expect(detail.smart_actions.notify_adviser.active).toBe(true);
+    expect(detail.smart_actions.notify_adviser.active_tasks).toBeGreaterThan(0);
 
     // Adviser approves Aisha onto the counselling waiting list
     const approvedWl = await store.approveWaitlistByAdviser('ADV-MEERA-S', intake.request_id, {
@@ -111,6 +119,31 @@ describe('Meanwhile server end-to-end & acceptance checks', () => {
     const worseTask = store.sn.tasks.find((t) => t.category === 'worse_checkin');
     expect(worseTask).toBeDefined();
     expect(worseTask!.approved_context).not.toContain('must stay hidden');
+    const updatedGuidance = store.getAdviserRequestDetail(intake.request_id) as {
+      smart_actions: { prioritize_slot: { recommended: boolean; basis: string | null } };
+    };
+    expect(updatedGuidance.smart_actions.prioritize_slot).toEqual({
+      recommended: true,
+      current_priority: 'standard',
+      basis: 'worse_checkin',
+    });
+    await store.setPriorityByAdviser('ADV-MEERA-S', intake.request_id, 'high');
+    const reviewedGuidance = store.getAdviserRequestDetail(intake.request_id) as {
+      smart_actions: { prioritize_slot: { recommended: boolean } };
+    };
+    expect(reviewedGuidance.smart_actions.prioritize_slot.recommended).toBe(false);
+
+    const resource = store.supportItems.find((item) => !item.is_placeholder);
+    if (!resource) throw new Error('test_resource_not_seeded');
+    const resourceResult = store.offerResourceByAdviser('ADV-MEERA-S', intake.request_id, resource);
+    expect(resourceResult.offered).toBe(true);
+    const resourceNotification = store.notifications.find(
+      (item) => item.user_id === aisha.id && item.kind === 'support_resource_offered',
+    );
+    expect(resourceNotification?.body).toContain(resource.title);
+    expect(store.audit.entries().some((entry) => entry.action === 'adviser.resource_offered')).toBe(
+      true,
+    );
 
     // Resolving worse_checkin task requires a follow-up note (>=5 chars)
     await expect(
@@ -221,6 +254,20 @@ describe('Meanwhile server end-to-end & acceptance checks', () => {
       const port = (server.address() as AddressInfo).port;
       const base = `http://127.0.0.1:${port}/api`;
 
+      const profilesRes = await fetch(`${base}/auth/profiles`);
+      const profilesBody = (await profilesRes.json()) as {
+        profiles: Array<{ student_ref: string; role: string }>;
+      };
+      expect(profilesBody.profiles.some((profile) => profile.student_ref === 'STU-AISHA')).toBe(true);
+      expect(profilesBody.profiles.some((profile) => profile.role === 'adviser')).toBe(true);
+
+      const noImplicitProfile = await fetch(`${base}/auth/mock-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(noImplicitProfile.status).toBe(404);
+
       const stuLogin = await fetch(`${base}/auth/mock-login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -243,6 +290,31 @@ describe('Meanwhile server end-to-end & acceptance checks', () => {
         headers: { Authorization: `Bearer ${stuJson.access_token}` },
       });
       expect(forbiddenRes.status).toBe(403);
+      const forbiddenScheduleRes = await fetch(`${base}/adviser/slots`, {
+        headers: { Authorization: `Bearer ${stuJson.access_token}` },
+      });
+      expect(forbiddenScheduleRes.status).toBe(403);
+      const forbiddenDirectoryRes = await fetch(`${base}/adviser/support-items`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stuJson.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      expect(forbiddenDirectoryRes.status).toBe(403);
+      const forbiddenResourceOffer = await fetch(
+        `${base}/adviser/requests/not-a-request/offer-resource`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stuJson.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ support_item_id: 'any-item' }),
+        },
+      );
+      expect(forbiddenResourceOffer.status).toBe(403);
 
       const allowedRes = await fetch(`${base}/adviser/queue`, {
         headers: { Authorization: `Bearer ${advJson.access_token}` },
@@ -266,6 +338,38 @@ describe('Meanwhile server end-to-end & acceptance checks', () => {
         headers: { Authorization: `Bearer ${advJson.access_token}` },
       });
       expect(detailRes.status).toBe(200);
+      const detailBody = (await detailRes.json()) as {
+        smart_actions: {
+          join_waitlist: { available: boolean; basis: string | null };
+          offer_resources: { available: boolean };
+        };
+      };
+      expect(detailBody.smart_actions.join_waitlist).toEqual({
+        available: true,
+        basis: 'approved_wellbeing_share',
+      });
+      expect(detailBody.smart_actions.offer_resources.available).toBe(true);
+
+      const resource = store.supportItems.find((item) => !item.is_placeholder);
+      if (!resource) throw new Error('test_resource_not_seeded');
+      const offerResourceRes = await fetch(
+        `${base}/adviser/requests/${wlTask.request_id}/offer-resource`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${advJson.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ support_item_id: resource.id }),
+        },
+      );
+      expect(offerResourceRes.status).toBe(200);
+      expect(
+        store.notifications.some(
+          (item) =>
+            item.kind === 'support_resource_offered' && item.body.includes(resource.title),
+        ),
+      ).toBe(true);
 
       const approveRes = await fetch(
         `${base}/adviser/requests/${wlTask.request_id}/approve-waitlist`,

@@ -8,6 +8,7 @@ import type {
   AuditLogEntry,
   AvailabilityResponse,
   BriefItem,
+  IntelligenceResult,
   DemoStateResponse,
   NotificationItem,
   RequestShare,
@@ -16,6 +17,30 @@ import type {
   WaitlistMeResponse,
 } from '../types';
 import type { BlockCode } from './availability';
+
+export interface AuthProfile {
+  id: string;
+  student_ref: string;
+  display_name: string;
+  email: string;
+  role: 'student' | 'adviser';
+  is_minor: boolean;
+}
+
+export interface ManagedSlot {
+  id: string;
+  counsellor_label: string;
+  starts_at: string;
+  ends_at: string;
+  day_of_week: number;
+  block_code: BlockCode;
+  status: 'open' | 'held' | 'booked' | 'released';
+}
+
+export type SupportItemInput = Pick<
+  SupportItem,
+  'category' | 'title' | 'description' | 'contact_label' | 'contact_value' | 'is_urgent'
+> & { sort_order?: number };
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
@@ -83,6 +108,8 @@ async function requestJson<T>(
 }
 
 export const api = {
+  getAuthProfiles: () => requestJson<{ profiles: AuthProfile[] }>('/auth/profiles'),
+
   mockLogin: async (studentRef: string): Promise<{ access_token: string; user: StudentUser }> => {
     const res = await requestJson<{ access_token: string; user: StudentUser }>('/auth/mock-login', {
       method: 'POST',
@@ -102,6 +129,7 @@ export const api = {
       request_id: string;
       status?: string;
       used_fallback?: boolean;
+      intelligence?: IntelligenceResult;
       shares?: RequestShare[];
     }>('/requests', {
       method: 'POST',
@@ -143,6 +171,7 @@ export const api = {
       checkin_id?: string;
       mood?: string;
       tier?: number;
+      intelligence?: IntelligenceResult;
     }>('/checkins', {
       method: 'POST',
       body: JSON.stringify({ mood, note_text: noteText || null }),
@@ -169,6 +198,42 @@ export const api = {
     }),
 
   getSupportItems: () => requestJson<{ items: SupportItem[] }>('/support-items'),
+
+  adviserSlots: () => requestJson<{ slots: ManagedSlot[] }>('/adviser/slots'),
+
+  adviserCreateSlot: (slot: Omit<ManagedSlot, 'id' | 'status'>) =>
+    requestJson<{ slot: ManagedSlot }>('/adviser/slots', {
+      method: 'POST',
+      body: JSON.stringify(slot),
+    }),
+
+  adviserUpdateSlot: (id: string, slot: Omit<ManagedSlot, 'id' | 'status'>) =>
+    requestJson<{ slot: ManagedSlot }>(`/adviser/slots/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(slot),
+    }),
+
+  adviserDeleteSlot: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/adviser/slots/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  adviserCreateSupportItem: (item: SupportItemInput) =>
+    requestJson<{ item: SupportItem }>('/adviser/support-items', {
+      method: 'POST',
+      body: JSON.stringify(item),
+    }),
+
+  adviserUpdateSupportItem: (id: string, item: SupportItemInput) =>
+    requestJson<{ item: SupportItem }>(`/adviser/support-items/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(item),
+    }),
+
+  adviserDeleteSupportItem: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/adviser/support-items/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   getCurrentBrief: () => requestJson<{ brief: BriefItem | null }>('/briefs/current'),
 
@@ -236,6 +301,15 @@ export const api = {
         internal_notes: internalNotes,
       }),
     }),
+
+  adviserOfferResource: (requestId: string, supportItemId: string) =>
+    requestJson<{ offered: boolean; notification_id: string }>(
+      `/adviser/requests/${encodeURIComponent(requestId)}/offer-resource`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ support_item_id: supportItemId }),
+      },
+    ),
 
   adviserRequestClarification: (
     requestId: string,

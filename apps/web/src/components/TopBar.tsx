@@ -34,11 +34,12 @@ export function TopBar({
 
   const isAdviser = isAuthenticated && userRole === 'adviser';
 
+  const demoNavItem = import.meta.env.DEV ? [{ route: '/demo' as AppRoute, label: STRINGS.nav.demo }] : [];
   const navItems: Array<{ route: AppRoute; label: string }> = isAdviser
     ? [
         { route: '/adviser', label: STRINGS.nav.adviserQueue },
         { route: '/support', label: STRINGS.nav.support },
-        { route: '/demo', label: STRINGS.nav.demo },
+        ...demoNavItem,
       ]
     : isAuthenticated
       ? [
@@ -47,12 +48,12 @@ export function TopBar({
           { route: '/availability', label: STRINGS.nav.availability },
           { route: '/checkin', label: STRINGS.nav.checkin },
           { route: '/support', label: STRINGS.nav.support },
-          { route: '/demo', label: STRINGS.nav.demo },
+          ...demoNavItem,
         ]
       : [
           { route: '/', label: STRINGS.nav.home },
           { route: '/support', label: STRINGS.nav.support },
-          { route: '/demo', label: STRINGS.nav.demo },
+          ...demoNavItem,
         ];
 
   const go = (route: AppRoute) => {
