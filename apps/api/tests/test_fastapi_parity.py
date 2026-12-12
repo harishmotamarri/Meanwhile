@@ -79,9 +79,7 @@ def test_live_groq_failure_is_reported_instead_of_returning_mock_analysis() -> N
     )
 
     assert response.status_code == 502
-    assert response.json()["detail"] == (
-        "Groq analysis is enabled but no API key is configured."
-    )
+    assert response.json()["detail"] == ("Groq analysis is enabled but no API key is configured.")
     assert not client.app.state.store.requests
 
 

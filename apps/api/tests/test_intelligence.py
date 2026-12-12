@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -142,7 +142,7 @@ def test_deteriorating_checkin_trend_maps_to_high_priority() -> None:
         SimpleNamespace(
             mood=mood,
             safety_flagged=False,
-            created_at=datetime(2026, 1, day, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, day, tzinfo=UTC),
         )
         for day, mood in enumerate(("better", "same", "worse"), start=1)
     ]

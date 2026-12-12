@@ -235,7 +235,9 @@ def _validated_terms(values: Any, source_text: str) -> list[str]:
     ]
 
 
-def _parse_groq_analysis(payload: Any, source_text: str, local_result: dict[str, Any]) -> dict[str, Any]:
+def _parse_groq_analysis(
+    payload: Any, source_text: str, local_result: dict[str, Any]
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("invalid_groq_analysis")
 
@@ -260,7 +262,7 @@ def _parse_groq_analysis(payload: Any, source_text: str, local_result: dict[str,
             emotions.append({"label": label, "evidence": evidence})
 
     keywords = []
-    for item in keywords_payload[:len(KEYWORD_GROUPS)]:
+    for item in keywords_payload[: len(KEYWORD_GROUPS)]:
         if not isinstance(item, dict):
             continue
         category = item.get("category")
@@ -339,9 +341,7 @@ async def analyze_student_text_with_groq(
             content = response.json()["choices"][0]["message"]["content"]
             return _parse_groq_analysis(json.loads(content), text, local_result)
     except httpx.HTTPStatusError as exc:
-        raise GroqUnavailableError(
-            groq_http_failure("analysis", exc.response.status_code)
-        ) from exc
+        raise GroqUnavailableError(groq_http_failure("analysis", exc.response.status_code)) from exc
     except httpx.TimeoutException as exc:
         raise GroqUnavailableError("Groq analysis timed out.") from exc
     except httpx.HTTPError as exc:

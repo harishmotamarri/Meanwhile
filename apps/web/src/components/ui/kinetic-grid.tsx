@@ -19,7 +19,6 @@ interface KineticGridProps {
 const CELL_SIZE = 55;
 const INFLUENCE_RADIUS = 260;
 const MAX_WARP = 24;
-const LERP_SPEED = 0.08;
 const LINE_BASE = { r: 26, g: 99, b: 84, a: 0.12 };
 const NODE_BASE = { r: 26, g: 99, b: 84, a: 0.18 };
 const MONOCHROME_BASE = { r: 255, g: 255, b: 255, a: 0.13 };

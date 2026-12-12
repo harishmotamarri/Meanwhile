@@ -11,7 +11,12 @@ from app.clock import VirtualClock, add_working_days
 from app.intelligence import analyze_student_text, analyze_student_text_with_groq
 from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.sn_adapter import SnAdapter
-from app.splitter import SplitOutput, rule_based_split, sanitize_department_draft, split_student_request
+from app.splitter import (
+    SplitOutput,
+    rule_based_split,
+    sanitize_department_draft,
+    split_student_request,
+)
 
 
 @dataclass
@@ -636,6 +641,7 @@ class MeanwhileStore:
             sla_due_at=now + timedelta(minutes=15),
             now=now,
         )
+
     async def create_request(self, user_id: str, raw_text: str) -> dict[str, Any]:
         now = self.clock.now()
         safety = evaluate_safety(raw_text)
@@ -644,17 +650,14 @@ class MeanwhileStore:
         if safety.triggered:
             intelligence = analyze_student_text(raw_text, user_checkins)
         else:
-            try:
-                intelligence = await analyze_student_text_with_groq(
-                    raw_text,
-                    user_checkins,
-                    groq_mode=self.groq_mode,
-                    groq_api_key=self.groq_api_key,
-                    groq_model=self.groq_model,
-                    timeout_seconds=self.groq_timeout_seconds,
-                )
-            except Exception:
-                intelligence = analyze_student_text(raw_text, user_checkins)
+            intelligence = await analyze_student_text_with_groq(
+                raw_text,
+                user_checkins,
+                groq_mode=self.groq_mode,
+                groq_api_key=self.groq_api_key,
+                groq_model=self.groq_model,
+                timeout_seconds=self.groq_timeout_seconds,
+            )
         risk = intelligence["riskAssessment"]
         if safety.triggered:
             req_id = str(uuid.uuid4())
@@ -1677,7 +1680,9 @@ class MeanwhileStore:
                 (
                     s
                     for s in all_shares
-                    if s.recipient_code == "wellbeing" and s.approved_text and s.status != "withheld"
+                    if s.recipient_code == "wellbeing"
+                    and s.approved_text
+                    and s.status != "withheld"
                 ),
                 None,
             )
