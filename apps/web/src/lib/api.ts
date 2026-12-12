@@ -44,12 +44,19 @@ export type SupportItemInput = Pick<
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
-// Held strictly in JS memory (never persisted in localStorage/sessionStorage).
-let memoryToken: string | null = null;
+const AUTH_TOKEN_STORAGE_KEY = 'meanwhile.auth.token';
+let memoryToken: string | null =
+  typeof window === 'undefined' ? null : window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
 let demoKeyMemory: string = (import.meta.env.VITE_DEMO_KEY as string | undefined) || '';
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  }
 }
 
 export function getAuthToken(): string | null {

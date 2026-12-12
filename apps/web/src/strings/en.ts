@@ -16,7 +16,6 @@ export const STRINGS = {
     support: 'Support',
     brief: 'Session brief',
     adviserQueue: 'Work queue',
-    demo: 'Demo & adviser',
   },
   auth: {
     heading: 'Sign in to Meanwhile',
@@ -32,8 +31,6 @@ export const STRINGS = {
     signingIn: 'Signing in...',
     heroSummary:
       'While you wait for a counselling session, Meanwhile checks in weekly, keeps practical department requests separate from wellbeing notes, and offers open earlier slots that match your schedule.',
-    demoOperatorHint: 'Testing virtual time, slot rescue, or ServiceNow sync simulation?',
-    openDemoButton: 'Open Demo console',
   },
   home: {
     greetingPrefix: 'Welcome,',
@@ -439,6 +436,13 @@ export const STRINGS = {
   },
   common: {
     loading: 'Loading...',
+  },
+  session: {
+    restoring: 'Restoring your session...',
+    restoreFailedHeading: 'Your session is still saved',
+    restoreUnavailable: 'We could not verify your saved session. Check your connection and try again.',
+    retry: 'Try again',
+    expired: 'Your session expired. Please sign in again.',
   },
   errors: {
     generic: 'Something did not go through cleanly. Please try again.',

@@ -13,8 +13,7 @@ export type AppRoute =
   | '/support'
   | '/brief'
   | '/withdraw'
-  | '/urgent'
-  | '/demo';
+  | '/urgent';
 
 interface TopBarProps {
   currentRoute: AppRoute;
@@ -34,16 +33,10 @@ export function TopBar({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isAdviser = isAuthenticated && userRole === 'adviser';
-  const hasKineticBackground =
-    !isAuthenticated &&
-    (currentRoute === '/' || currentRoute === '/support' || currentRoute === '/urgent');
-
-  const demoNavItem = import.meta.env.DEV ? [{ route: '/demo' as AppRoute, label: STRINGS.nav.demo }] : [];
   const navItems: Array<{ route: AppRoute; label: string }> = isAdviser
     ? [
         { route: '/adviser', label: STRINGS.nav.adviserQueue },
         { route: '/support', label: STRINGS.nav.support },
-        ...demoNavItem,
       ]
     : isAuthenticated
       ? [
@@ -52,12 +45,10 @@ export function TopBar({
           { route: '/availability', label: STRINGS.nav.availability },
           { route: '/checkin', label: STRINGS.nav.checkin },
           { route: '/support', label: STRINGS.nav.support },
-          ...demoNavItem,
         ]
       : [
           { route: '/', label: STRINGS.nav.home },
           { route: '/support', label: STRINGS.nav.support },
-          ...demoNavItem,
         ];
 
   const go = (route: AppRoute) => {
@@ -69,13 +60,7 @@ export function TopBar({
     currentRoute === route || (isAdviser && route === '/adviser' && currentRoute === '/');
 
   return (
-    <header
-      className={`relative z-30 ${
-        hasKineticBackground
-          ? 'mx-auto w-full max-w-6xl rounded-b-3xl border-x border-b border-[#e1e6e3]/70 bg-white/80 shadow-[0_10px_30px_rgba(19,38,32,0.08)] backdrop-blur-md'
-          : 'border-b border-[#e1e6e3] bg-white'
-      }`}
-    >
+    <header className="sticky top-0 z-30 mx-auto w-full max-w-6xl rounded-b-3xl border-x border-b border-[#e1e6e3]/70 bg-white/80 shadow-[0_10px_30px_rgba(19,38,32,0.08)] backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:gap-6">
         {/* Zone 1: Single-element brand wordmark */}
         <a
@@ -162,11 +147,7 @@ export function TopBar({
         <nav
           id="mobile-nav-panel"
           aria-label="Main menu"
-          className={`absolute right-4 top-full z-50 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border p-2 shadow-xl ${
-            hasKineticBackground
-              ? 'border-[#e1e6e3] bg-white/95 backdrop-blur-md'
-              : 'border-[#e1e6e3] bg-white'
-          }`}
+          className="absolute right-4 top-full z-50 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-[#e1e6e3] bg-white/95 p-2 shadow-xl backdrop-blur-md"
         >
           <ul className="flex flex-col gap-1">
             {navItems.map((item) => {

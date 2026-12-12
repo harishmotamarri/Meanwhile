@@ -3,7 +3,7 @@ import { SlotOfferModal } from './components/SlotOfferModal';
 import { KineticGrid } from './components/ui/kinetic-grid';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { usePolling } from './hooks/usePolling';
-import { ApiError, api, setAuthToken } from './lib/api';
+import { ApiError, api, getAuthToken, setAuthToken } from './lib/api';
 import { createEmptyAvailabilityGrid, type AvailabilityCell } from './lib/availability';
 import { AuthPage } from './pages/AuthPage';
 import { AvailabilityPage } from './pages/AvailabilityPage';
@@ -27,9 +27,6 @@ import type {
 } from './types';
 
 const BriefPage = lazy(() => import('./pages/BriefPage'));
-const DemoConsolePage = import.meta.env.DEV
-  ? lazy(() => import('./pages/DemoConsolePage'))
-  : null;
 const AdviserWorkspacePage = lazy(() => import('./pages/AdviserWorkspacePage'));
 
 const VALID_ROUTES: AppRoute[] = [
@@ -43,7 +40,6 @@ const VALID_ROUTES: AppRoute[] = [
   '/brief',
   '/withdraw',
   '/urgent',
-  ...(import.meta.env.DEV ? ['/demo' as AppRoute] : []),
 ];
 
 function parseRoute(pathname: string): AppRoute {
@@ -55,6 +51,9 @@ export default function App() {
     typeof window !== 'undefined' ? parseRoute(window.location.pathname) : '/',
   );
   const [user, setUser] = useState<StudentUser | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(() => Boolean(getAuthToken()));
+  const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [waitlist, setWaitlist] = useState<WaitlistMeResponse | null>(null);
   const [availability, setAvailability] = useState<AvailabilityCell[]>(() =>
     createEmptyAvailabilityGrid(),
@@ -72,8 +71,10 @@ export default function App() {
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
 
   const isAdviser = user?.role === 'adviser';
-  const showPreLoginBackground =
-    !user && (route === '/' || route === '/support' || route === '/urgent');
+  const isPublicRoute =
+    route === '/' ||
+    route === '/support' ||
+    route === '/urgent';
 
   const navigate = useCallback((next: AppRoute) => {
     setErrorMsg(null);
@@ -84,10 +85,59 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(window.location.pathname));
+    const onPop = () => {
+      setErrorMsg(null);
+      setRoute(parseRoute(window.location.pathname));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    if (window.location.pathname !== route) {
+      window.history.replaceState({}, '', route);
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (!getAuthToken()) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    let active = true;
+    setIsRestoringSession(true);
+    setSessionRestoreError(null);
+    api
+      .getMe()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          setAuthToken(null);
+          setErrorMsg(STRINGS.session.expired);
+          return;
+        }
+        setSessionRestoreError(STRINGS.session.restoreUnavailable);
+      })
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [restoreAttempt]);
+
+  useEffect(() => {
+    if (isRestoringSession || user || isPublicRoute) return;
+    setRoute('/');
+    if (window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [isPublicRoute, isRestoringSession, user]);
 
   const refreshStudentState = useCallback(async () => {
     if (!user || user.role === 'adviser') return;
@@ -166,8 +216,13 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setWaitlist(null);
+    setAvailability(createEmptyAvailabilityGrid());
+    setNotifications([]);
     setActiveOffer(null);
+    setSupportItems([]);
+    setBrief(null);
     setDraftRequest(null);
+    setSessionRestoreError(null);
     navigate('/');
   };
 
@@ -280,10 +335,8 @@ export default function App() {
   };
 
   return (
-    <div
-      className="relative isolate flex min-h-dvh flex-col bg-[#f8f9f8] text-[#132620]"
-    >
-      {showPreLoginBackground && <KineticGrid className="blur-[1px] opacity-70" />}
+    <div className="app-hover-ui relative isolate flex min-h-dvh flex-col bg-[#f8f9f8] text-[#132620]">
+      <KineticGrid className="blur-[1px] opacity-70" />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#1a6354] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
@@ -291,32 +344,59 @@ export default function App() {
         {STRINGS.brand.skipToContent}
       </a>
 
-      <TopBar
-        currentRoute={route}
-        isAuthenticated={Boolean(user)}
-        userRole={user?.role}
-        onNavigate={navigate}
-        onSignOut={handleSignOut}
-      />
+      {!isRestoringSession && !sessionRestoreError && (
+        <TopBar
+          currentRoute={route}
+          isAuthenticated={Boolean(user)}
+          userRole={user?.role}
+          onNavigate={navigate}
+          onSignOut={handleSignOut}
+        />
+      )}
 
       <main
         id="main-content"
         className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 sm:py-4"
       >
-        {route === '/urgent' ? (
+        {isRestoringSession ? (
+          <p role="status" className="m-auto text-sm text-[#52655e]">
+            {STRINGS.session.restoring}
+          </p>
+        ) : sessionRestoreError ? (
+          <section
+            role="alert"
+            className="m-auto w-full max-w-lg rounded-xl border border-[#e1e6e3] bg-white p-6 text-center"
+          >
+            <h1 className="text-xl font-bold text-[#132620]">
+              {STRINGS.session.restoreFailedHeading}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[#52655e]">
+              {sessionRestoreError}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setRestoreAttempt((attempt) => attempt + 1)}
+                className="min-h-[44px] rounded-lg bg-[#1a6354] px-4 py-2 text-sm font-semibold text-white hover:bg-[#144f43]"
+              >
+                {STRINGS.session.retry}
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="min-h-[44px] rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-semibold text-[#132620] hover:bg-[#f3f5f4]"
+              >
+                {STRINGS.brand.signOut}
+              </button>
+            </div>
+          </section>
+        ) : route === '/urgent' ? (
           <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
-        ) : import.meta.env.DEV && route === '/demo' ? (
-          DemoConsolePage && (
-            <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
-              <DemoConsolePage onStateMutated={refreshStudentState} />
-            </Suspense>
-          )
         ) : route === '/support' ? (
           <SupportPage items={supportItems} />
         ) : !user ? (
           <AuthPage
             onLogin={handleLogin}
-            onOpenDemo={() => navigate('/demo')}
             errorMsg={errorMsg}
           />
         ) : isAdviser ? (

@@ -2,6 +2,7 @@ export interface BundledHelpline {
   id: string;
   name: string;
   number: string;
+
 }
 
 // Statically bundled so Urgent Help renders in <1s with zero network calls.

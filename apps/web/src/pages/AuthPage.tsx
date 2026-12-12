@@ -5,11 +5,10 @@ import { STRINGS } from '../strings/en';
 
 interface AuthPageProps {
   onLogin: (studentRef: string) => Promise<void>;
-  onOpenDemo: () => void;
   errorMsg: string | null;
 }
 
-export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
+export function AuthPage({ onLogin, errorMsg }: AuthPageProps) {
   const [accountRole, setAccountRole] = useState<'student' | 'adviser'>('student');
   const [profiles, setProfiles] = useState<AuthProfile[]>([]);
   const [selectedRef, setSelectedRef] = useState('');
@@ -71,18 +70,6 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
           </p>
         </div>
 
-        {import.meta.env.DEV && (
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-5 py-4 transition-shadow duration-200 hover:shadow-md sm:flex-row sm:items-center lg:flex-col lg:items-start">
-            <p className="text-xs text-[#52655e]">{STRINGS.auth.demoOperatorHint}</p>
-            <button
-              type="button"
-              onClick={onOpenDemo}
-              className="min-h-[40px] shrink-0 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-2 text-xs font-semibold text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-            >
-              {STRINGS.auth.openDemoButton}
-            </button>
-          </div>
-        )}
       </div>
 
       <form

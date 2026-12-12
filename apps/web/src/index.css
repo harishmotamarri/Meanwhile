@@ -55,6 +55,29 @@
   }
 }
 
+.app-hover-ui :where(button:not(:disabled)) {
+  transition-property: background-color, border-color, color, opacity, box-shadow, transform, filter;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.app-hover-ui :where([class*='rounded-xl'][class*='border']) {
+  transition-property: border-color, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .app-hover-ui :where(button:not(:disabled)):hover {
+    box-shadow: 0 4px 12px rgb(19 38 32 / 12%);
+  }
+
+  .app-hover-ui :where([class*='rounded-xl'][class*='border']):hover {
+    border-color: #c5d8d1;
+    box-shadow: 0 8px 24px rgb(19 38 32 / 9%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
