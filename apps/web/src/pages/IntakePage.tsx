@@ -34,6 +34,9 @@ export function IntakePage({ onSubmitIntake, errorMsg }: IntakePageProps) {
           <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#52655e]">
             {STRINGS.intake.subheading}
           </p>
+          <p className="mt-3 rounded-lg border border-[#d8e5e0] bg-[#f3f8f6] px-4 py-3 text-xs leading-relaxed text-[#52655e]">
+            {STRINGS.intake.analysisNotice}
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">

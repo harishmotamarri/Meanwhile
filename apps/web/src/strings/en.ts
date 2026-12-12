@@ -16,7 +16,6 @@ export const STRINGS = {
     support: 'Support',
     brief: 'Session brief',
     adviserQueue: 'Work queue',
-    demo: 'Demo & adviser',
   },
   auth: {
     heading: 'Sign in to Meanwhile',
@@ -30,12 +29,9 @@ export const STRINGS = {
     signInButton: 'Continue as selected student',
     signInAdviserButton: 'Sign in as Wellbeing Adviser',
     signingIn: 'Signing in...',
+    adviserHint: 'Adviser access shows only student-approved context and review actions.',
     heroSummary:
       'While you wait for a counselling session, Meanwhile checks in weekly, keeps practical department requests separate from wellbeing notes, and offers open earlier slots that match your schedule.',
-    adviserHint:
-      'Staff view with role x_mw.adviser: review student-approved requests, waiting list approvals, worse check-ins, urgent P1 alerts, and office follow-ups.',
-    demoOperatorHint: 'Testing virtual time, slot rescue, or ServiceNow sync simulation?',
-    openDemoButton: 'Open Demo console',
   },
   home: {
     greetingPrefix: 'Welcome,',
@@ -79,11 +75,20 @@ export const STRINGS = {
     standardTierLabel: 'Standard waiting list',
     joinedLabel: 'Joined',
     nextCheckinLabel: 'Next check-in',
+    checkinReminderTitle: 'Stay connected while you wait',
+    checkinReminderBody:
+      'Check in each week to keep your place held and let your adviser know how you are doing.',
+    checkinDueTitle: 'Your weekly check-in is due',
+    checkinDueBody: 'Your check-in is ready. Share a quick update to keep your place held.',
+    checkinNowCta: 'Check in now',
+    checkinPromptLater: 'Not now',
     bookedSessionHeading: 'Confirmed session',
     openBriefCta: 'Pre-session brief',
     sharesHeading: 'Shared requests & consent',
     noSharesBody: 'No shared notes recorded yet.',
     notificationsHeading: 'Updates',
+    notificationLoadFailed: 'Adviser notifications could not be loaded.',
+    notificationReadFailed: 'This adviser notification could not be marked as read.',
     noNotificationsBody: 'You are all caught up.',
     markRead: 'Mark read',
     readLabel: 'Read',
@@ -98,6 +103,8 @@ export const STRINGS = {
     heading: 'Tell us what you need support with',
     subheading:
       'Write in your own words. We separate practical help (like deadlines, fees, or hostel rooms) from wellbeing support so nothing sensitive is sent to the wrong office.',
+    analysisNotice:
+      'When Groq live analysis is enabled, your text is sent to Groq for language analysis and support separation. Crisis phrases are checked locally first and are not sent. Insights are approximate; advisers see only the shares you approve.',
     textareaLabel: 'What has been weighing on you or getting in the way lately?',
     placeholder:
       'For example: I have been struggling to sleep before my upcoming exams, I need to ask my department about an assignment extension, and my hostel corridor has been noisy at night.',
@@ -132,9 +139,37 @@ export const STRINGS = {
     backHomeButton: 'Back to home',
   },
   intelligence: {
-    heading: 'Private text insights',
+    heading: 'Meanwhile support analysis',
     disclaimer:
-      'These approximate language indicators are shown only to you; they do not determine support, priority, or what is shared.',
+      'These are approximate, non-clinical indicators. Risk suggests an adviser queue priority after you approve sharing; it is not a diagnosis or automatic treatment decision.',
+    riskLevel: 'Risk level · local review cue',
+    riskLevels: {
+      low: 'Low',
+      medium: 'Medium',
+      high: 'High',
+      critical: 'Critical',
+    },
+    riskPriorities: {
+      standard: 'Suggested priority: Standard',
+      high: 'Suggested priority: High',
+      critical_p1: 'Suggested priority: Critical P1',
+    },
+    riskBasis: {
+      crisis_phrase_match: 'Local urgent-language phrase matched',
+      worse_checkin_or_trend: 'Worse check-in or more difficult recent trend',
+      difficult_language_indicators: 'Difficult-feeling language indicators',
+      no_explicit_risk_signals: 'No explicit risk signals in the available text',
+    },
+    providers: {
+      groq: 'Groq AI analysis',
+      local_demo: 'Local demo analysis',
+      local_fallback: 'Local fallback analysis',
+      local_safety: 'Local safety analysis',
+    },
+    analysisPopupTitle: 'Your complaint analysis is ready',
+    analysisPopupContinue: 'Continue to review sharing choices',
+    reopenAnalysis: 'View complaint analysis',
+    analysisWarningLabel: 'Analysis note',
     supportStatus: 'Support status (not a clinical rating)',
     supportStatuses: {
       not_assessed: 'No support status inferred from your written text',
@@ -266,9 +301,14 @@ export const STRINGS = {
     heading: 'Immediate support is available right now',
     subheading:
       'If you feel unsafe or in immediate distress, please reach out to a live responder now. These contacts work anytime without waiting.',
+    offlineReadyNote: 'These urgent contact details are available even if the network is unavailable.',
     callPrefix: 'Call / Contact:',
     returnButton: 'Return to Meanwhile',
-    offlineReadyNote: 'Loaded directly from device resources with zero network wait.',
+    callConfirmTitle: 'Call this number?',
+    callConfirmBody: 'Your phone app will open so you can place the call.',
+    cancelCall: 'Cancel',
+    callNow: 'Call now',
+    
   },
   withdraw: {
     heading: 'Leave the waiting list',
@@ -379,9 +419,14 @@ export const STRINGS = {
     heading: 'Wellbeing Adviser Workspace',
     subheadingPrefix: 'Signed in as',
     roleTag: 'Role x_mw.adviser',
+    notificationsHeading: 'New adviser notifications',
+    notificationLoadFailed: 'Adviser notifications could not be loaded.',
+    notificationReadFailed: 'This adviser notification could not be marked as read.',
+    markNotificationRead: 'Mark as read',
+    riskLabel: 'Risk',
     refreshButton: 'Refresh queue',
     searchPlaceholder: 'Filter by student name, ref, or record number...',
-    sortHint: 'Ordered by Critical P1, Overdue SLA, High priority, oldest first',
+    sortHint: 'Ordered by Critical P1, High priority, overdue SLA, oldest first',
     privacyBanner:
       'Privacy safeguard: only student-approved shares and deterministic trigger metadata appear here. Withheld shares, original raw messages, and private check-in notes remain hidden.',
     metrics: {
@@ -401,12 +446,14 @@ export const STRINGS = {
     clearFilterButton: 'Show all open items',
     smartActionsHeading: 'Suggested support actions',
     smartActionsNotice:
-      'Suggestions use explicit workflow signals only. Nothing is sent or prioritized until you choose an action.',
+      'Risk cues can raise approved requests in the queue. Review each suggestion and choose any follow-up action.',
     joinWaitlistSuggestion: 'Approved wellbeing share is ready for adviser review and waitlist approval.',
     noJoinWaitlistSuggestion: 'No eligible waitlist approval is available for this request.',
     notifyAdviserSuggestion: 'Open adviser follow-up tasks need review.',
     noNotifyAdviserSuggestion: 'There are no open adviser follow-up tasks for this request.',
     prioritizeSlotSuggestion: 'A worse check-in was recorded. Review whether higher waitlist priority is appropriate.',
+    prioritizeRiskSuggestion:
+      'The local risk cue recommends elevated review. Confirm or adjust the student’s waitlist priority.',
     noPrioritizeSlotSuggestion: 'No worse check-in signal is recorded for a priority recommendation.',
     offerResourceLabel: 'Choose a support resource',
     refreshResourcesButton: 'Refresh resources',
@@ -427,6 +474,7 @@ export const STRINGS = {
     tableCols: {
       student: 'Student',
       requestStatus: 'Request status',
+      risk: 'Risk',
       waitlistStatus: 'Waiting list',
       priority: 'Priority',
       lastCheckin: 'Last check-in',
@@ -441,6 +489,13 @@ export const STRINGS = {
   },
   common: {
     loading: 'Loading...',
+  },
+  session: {
+    restoring: 'Restoring your session...',
+    restoreFailedHeading: 'Your session is still saved',
+    restoreUnavailable: 'We could not verify your saved session. Check your connection and try again.',
+    retry: 'Try again',
+    expired: 'Your session expired. Please sign in again.',
   },
   errors: {
     generic: 'Something did not go through cleanly. Please try again.',

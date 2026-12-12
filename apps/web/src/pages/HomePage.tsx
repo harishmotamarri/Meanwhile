@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, FileText, Info, LogOut } from 'lucide-react';
+import { ArrowRight, BellRing, CheckCircle2, FileText, Info, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { formatIstDateTime } from '../lib/time';
 import { STRINGS } from '../strings/en';
@@ -35,6 +35,11 @@ export function HomePage({
   const pendingReq = requests.find(
     (r) => r.status === 'pending_consent' || r.status === 'clarification_requested',
   );
+  const isOnWaitlist = entry?.status === 'waiting' || entry?.status === 'offered';
+  const checkinDueAt = entry?.next_checkin_due_at
+    ? Date.parse(entry.next_checkin_due_at)
+    : Number.NaN;
+  const isCheckinDue = isOnWaitlist && Number.isFinite(checkinDueAt) && checkinDueAt <= Date.now();
 
   const toggleShareExpand = (id: string) => {
     setExpandedShareIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -114,6 +119,39 @@ export function HomePage({
                 <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#52655e]">
                   {STRINGS.home.awaitingApprovalHint}
                 </p>
+              )}
+              {isOnWaitlist && (
+                <div
+                  role={isCheckinDue ? 'alert' : 'status'}
+                  className={`mt-4 flex flex-col gap-3 rounded-lg border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+                    isCheckinDue
+                      ? 'border-[#f3d28b] bg-[#fffbeb] text-[#78350f]'
+                      : 'border-[#cfe4dc] bg-[#f0f8f5] text-[#164b3e]'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <BellRing className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <div>
+                      <p className="text-sm font-semibold">
+                        {isCheckinDue
+                          ? STRINGS.home.checkinDueTitle
+                          : STRINGS.home.checkinReminderTitle}
+                      </p>
+                      <p className="mt-0.5 text-xs leading-relaxed">
+                        {isCheckinDue
+                          ? STRINGS.home.checkinDueBody
+                          : STRINGS.home.checkinReminderBody}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/checkin')}
+                    className="min-h-[40px] shrink-0 self-start rounded-lg bg-[#1a6354] px-4 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#144f43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354] sm:self-auto"
+                  >
+                    {STRINGS.home.checkinNowCta}
+                  </button>
+                </div>
               )}
 
               <dl

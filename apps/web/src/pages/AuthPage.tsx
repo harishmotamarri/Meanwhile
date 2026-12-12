@@ -5,11 +5,10 @@ import { STRINGS } from '../strings/en';
 
 interface AuthPageProps {
   onLogin: (studentRef: string) => Promise<void>;
-  onOpenDemo: () => void;
   errorMsg: string | null;
 }
 
-export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
+export function AuthPage({ onLogin, errorMsg }: AuthPageProps) {
   const [accountRole, setAccountRole] = useState<'student' | 'adviser'>('student');
   const [profiles, setProfiles] = useState<AuthProfile[]>([]);
   const [selectedRef, setSelectedRef] = useState('');
@@ -53,24 +52,29 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
   };
 
   return (
-    <div className="mx-auto max-w-xl space-y-8 py-4 sm:py-8">
-      <div className="space-y-3">
-        <p className="text-sm font-medium text-[#1a6354]">{STRINGS.brand.tagline}</p>
-        <h1 className="text-3xl font-bold tracking-tight text-[#132620] sm:text-4xl">
-          {STRINGS.auth.heading}
-        </h1>
-        <p className="max-w-prose text-base leading-relaxed text-[#52655e]">
-          {STRINGS.auth.heroSummary}
-        </p>
-        <p className="flex items-center gap-2 pt-1 text-sm text-[#52655e]">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-[#1a6354]" aria-hidden="true" />
-          <span>{STRINGS.auth.subheading}</span>
-        </p>
+    <div className="mx-auto grid w-full max-w-5xl flex-1 content-center gap-x-12 gap-y-6 py-3 sm:gap-y-8 sm:py-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(24rem,0.85fr)] lg:py-2">
+      <div className="space-y-6 self-center">
+        <div className="space-y-3">
+          <p className="font-display text-lg font-medium italic text-[#1a6354]">
+            {STRINGS.brand.tagline}
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight text-[#132620] sm:text-4xl lg:text-5xl">
+            {STRINGS.auth.heading}
+          </h1>
+          <p className="max-w-prose text-base leading-relaxed text-[#42564f]">
+            {STRINGS.auth.heroSummary}
+          </p>
+          <p className="flex items-center gap-2 pt-1 text-sm text-[#42564f]">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[#1a6354]" aria-hidden="true" />
+            <span>{STRINGS.auth.subheading}</span>
+          </p>
+        </div>
+
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-xl border border-[#e1e6e3] bg-white p-6 sm:p-8"
+        className="w-full rounded-xl border border-[#e1e6e3] bg-white p-5 transition-shadow duration-200 hover:shadow-md sm:p-7 lg:p-6"
       >
         <div role="group" aria-label={STRINGS.auth.roleLegend} className="mb-5">
           <span className="block text-xs font-semibold text-[#52655e]">
@@ -143,7 +147,7 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
         <button
           type="submit"
           disabled={busy || profilesLoading || !activeRef}
-          className="mt-5 min-h-[44px] w-full rounded-lg bg-[#1a6354] px-4 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#144f43] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+          className="mt-5 min-h-[44px] w-full rounded-lg bg-[#1a6354] px-4 py-2.5 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#144f43] enabled:hover:shadow-md motion-safe:enabled:hover:-translate-y-0.5 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
         >
           {busy
             ? STRINGS.auth.signingIn
@@ -160,19 +164,6 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
           <span>{STRINGS.brand.mockAuthBanner}</span>
         </div>
       </form>
-
-      {import.meta.env.DEV && (
-        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-5 py-4 sm:flex-row sm:items-center">
-          <p className="text-xs text-[#52655e]">{STRINGS.auth.demoOperatorHint}</p>
-          <button
-            type="button"
-            onClick={onOpenDemo}
-            className="min-h-[40px] shrink-0 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-2 text-xs font-semibold text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-          >
-            {STRINGS.auth.openDemoButton}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

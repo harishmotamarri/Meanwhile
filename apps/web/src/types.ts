@@ -26,6 +26,14 @@ export interface IntelligenceResult {
     category: 'not_assessed' | 'checkin_recorded' | 'adviser_follow_up' | 'urgent_support';
     basis: 'no_explicit_signal' | 'student_checkin' | 'fixed_phrase_check';
   };
+  riskAssessment: {
+    level: 'low' | 'medium' | 'high' | 'critical';
+    priority: AdviserTaskPriority;
+    basis: string[];
+    method: 'local_rules';
+  };
+  analysisProvider: 'groq' | 'local_demo' | 'local_fallback' | 'local_safety';
+  analysisWarning: string | null;
   explanation: string;
 }
 
@@ -167,6 +175,7 @@ export interface AuditLogEntry {
 export type AdviserTaskCategory =
   'waitlist_review' | 'worse_checkin' | 'critical_alert' | 'dept_followup';
 export type AdviserTaskPriority = 'critical_p1' | 'high' | 'standard';
+export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 export type AdviserTaskStatus = 'open' | 'in_progress' | 'awaiting_clarification' | 'resolved';
 
 export interface AdviserTask {
@@ -195,6 +204,7 @@ export interface AdviserTask {
   is_overdue: boolean;
   waitlist_status: string;
   last_checkin_mood: string | null;
+  risk_level: RiskLevel | null;
 }
 
 export interface AdviserQueueRequestItem {
@@ -205,6 +215,7 @@ export interface AdviserQueueRequestItem {
   status: string;
   waitlist_status: string;
   priority: 'standard' | 'high';
+  risk_level: RiskLevel;
   last_checkin_mood: string | null;
   submitted_at: string;
   approved_summary: string;
@@ -230,6 +241,11 @@ export interface AdviserRequestDetail {
   status: string;
   safety_flagged: boolean;
   submitted_at: string;
+  risk_assessment: {
+    level: RiskLevel;
+    priority: AdviserTaskPriority;
+    basis: string[];
+  };
   student: {
     student_ref: string;
     display_name: string;
@@ -265,7 +281,7 @@ export interface AdviserRequestDetail {
     prioritize_slot: {
       recommended: boolean;
       current_priority: 'standard' | 'high' | null;
-      basis: 'worse_checkin' | null;
+      basis: 'worse_checkin' | 'risk_assessment' | null;
     };
   };
   approved_shares: Array<{

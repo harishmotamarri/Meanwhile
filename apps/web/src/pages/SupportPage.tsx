@@ -42,7 +42,7 @@ export function SupportPage({ items }: SupportPageProps) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setFilter(cat)}
-                className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354] ${
+                className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 hover:shadow-sm motion-safe:hover:-translate-y-0.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354] ${
                   active
                     ? 'bg-[#1a6354] text-white'
                     : 'border border-[#e1e6e3] bg-white text-[#52655e] hover:bg-[#f3f5f4] hover:text-[#132620]'
@@ -57,7 +57,10 @@ export function SupportPage({ items }: SupportPageProps) {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {visible.map((item) => (
-          <article key={item.id} className="rounded-xl border border-[#e1e6e3] bg-white p-6">
+          <article
+            key={item.id}
+            className="rounded-xl border border-[#e1e6e3] bg-white p-6 transition-all duration-200 hover:border-[#c5d8d1] hover:shadow-md motion-safe:hover:-translate-y-1"
+          >
             <p className="text-xs font-medium text-[#52655e]">
               {item.category} · {item.contact_label}
             </p>

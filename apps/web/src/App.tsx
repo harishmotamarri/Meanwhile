@@ -1,8 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { SlotOfferModal } from './components/SlotOfferModal';
+import { CheckinPromptModal } from './components/CheckinPromptModal';
+import { KineticGrid } from './components/ui/kinetic-grid';
 import { TopBar, type AppRoute } from './components/TopBar';
 import { usePolling } from './hooks/usePolling';
-import { ApiError, api, setAuthToken } from './lib/api';
+import { ApiError, api, getAuthToken, setAuthToken } from './lib/api';
 import { createEmptyAvailabilityGrid, type AvailabilityCell } from './lib/availability';
 import { AuthPage } from './pages/AuthPage';
 import { AvailabilityPage } from './pages/AvailabilityPage';
@@ -26,9 +28,6 @@ import type {
 } from './types';
 
 const BriefPage = lazy(() => import('./pages/BriefPage'));
-const DemoConsolePage = import.meta.env.DEV
-  ? lazy(() => import('./pages/DemoConsolePage'))
-  : null;
 const AdviserWorkspacePage = lazy(() => import('./pages/AdviserWorkspacePage'));
 
 const VALID_ROUTES: AppRoute[] = [
@@ -42,7 +41,6 @@ const VALID_ROUTES: AppRoute[] = [
   '/brief',
   '/withdraw',
   '/urgent',
-  ...(import.meta.env.DEV ? ['/demo' as AppRoute] : []),
 ];
 
 function parseRoute(pathname: string): AppRoute {
@@ -54,12 +52,17 @@ export default function App() {
     typeof window !== 'undefined' ? parseRoute(window.location.pathname) : '/',
   );
   const [user, setUser] = useState<StudentUser | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(() => Boolean(getAuthToken()));
+  const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [waitlist, setWaitlist] = useState<WaitlistMeResponse | null>(null);
   const [availability, setAvailability] = useState<AvailabilityCell[]>(() =>
     createEmptyAvailabilityGrid(),
   );
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [activeOffer, setActiveOffer] = useState<ActiveOffer | null>(null);
+  const [checkinPromptForUserId, setCheckinPromptForUserId] = useState<string | null>(null);
+  const [isCheckinPromptOpen, setIsCheckinPromptOpen] = useState(false);
   const [supportItems, setSupportItems] = useState<SupportItem[]>([]);
   const [brief, setBrief] = useState<BriefItem | null>(null);
   const [draftRequest, setDraftRequest] = useState<{
@@ -69,8 +72,14 @@ export default function App() {
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
+  const [showIntelligencePopup, setShowIntelligencePopup] = useState(false);
+  const [urgentIntelligence, setUrgentIntelligence] = useState<IntelligenceResult | null>(null);
 
   const isAdviser = user?.role === 'adviser';
+  const isPublicRoute =
+    route === '/' ||
+    route === '/support' ||
+    route === '/urgent';
 
   const navigate = useCallback((next: AppRoute) => {
     setErrorMsg(null);
@@ -81,10 +90,59 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(window.location.pathname));
+    const onPop = () => {
+      setErrorMsg(null);
+      setRoute(parseRoute(window.location.pathname));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    if (window.location.pathname !== route) {
+      window.history.replaceState({}, '', route);
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (!getAuthToken()) {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    let active = true;
+    setIsRestoringSession(true);
+    setSessionRestoreError(null);
+    api
+      .getMe()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+          setAuthToken(null);
+          setErrorMsg(STRINGS.session.expired);
+          return;
+        }
+        setSessionRestoreError(STRINGS.session.restoreUnavailable);
+      })
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [restoreAttempt]);
+
+  useEffect(() => {
+    if (isRestoringSession || user || isPublicRoute) return;
+    setRoute('/');
+    if (window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [isPublicRoute, isRestoringSession, user]);
 
   const refreshStudentState = useCallback(async () => {
     if (!user || user.role === 'adviser') return;
@@ -146,6 +204,22 @@ export default function App() {
     pauseWhenHidden: true,
   });
 
+  useEffect(() => {
+    if (
+      !user ||
+      user.role === 'adviser' ||
+      activeOffer ||
+      !waitlist?.entry ||
+      !['waiting', 'offered'].includes(waitlist.entry.status) ||
+      checkinPromptForUserId === user.id
+    ) {
+      return;
+    }
+
+    setCheckinPromptForUserId(user.id);
+    setIsCheckinPromptOpen(true);
+  }, [activeOffer, checkinPromptForUserId, user, waitlist]);
+
   const handleLogin = async (studentRef: string) => {
     setErrorMsg(null);
     try {
@@ -162,9 +236,18 @@ export default function App() {
   const handleSignOut = () => {
     setAuthToken(null);
     setUser(null);
+    setCheckinPromptForUserId(null);
+    setIsCheckinPromptOpen(false);
     setWaitlist(null);
+    setAvailability(createEmptyAvailabilityGrid());
+    setNotifications([]);
     setActiveOffer(null);
+    setSupportItems([]);
+    setBrief(null);
     setDraftRequest(null);
+    setSessionRestoreError(null);
+    setShowIntelligencePopup(false);
+    setUrgentIntelligence(null);
     navigate('/');
   };
 
@@ -173,14 +256,17 @@ export default function App() {
     try {
       const res = await api.createRequest(rawText);
       if (res.safety_triggered) {
+        setUrgentIntelligence(res.intelligence ?? null);
         navigate('/urgent');
         return;
       }
+      setUrgentIntelligence(null);
       setDraftRequest({
         requestId: res.request_id,
         shares: res.shares ?? [],
         intelligence: res.intelligence,
       });
+      setShowIntelligencePopup(Boolean(res.intelligence));
       await refreshStudentState();
       navigate('/consent');
     } catch (err) {
@@ -216,6 +302,7 @@ export default function App() {
     try {
       await api.deleteRequest(requestId);
       setDraftRequest(null);
+      setShowIntelligencePopup(false);
       await refreshStudentState();
       navigate('/');
     } catch (err) {
@@ -277,7 +364,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9f8] text-[#132620]">
+    <div className="app-hover-ui relative isolate flex min-h-dvh flex-col bg-[#f8f9f8] text-[#132620]">
+      <KineticGrid className="blur-[1px] opacity-70" />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#1a6354] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
@@ -285,29 +373,65 @@ export default function App() {
         {STRINGS.brand.skipToContent}
       </a>
 
-      <TopBar
-        currentRoute={route}
-        isAuthenticated={Boolean(user)}
-        userRole={user?.role}
-        onNavigate={navigate}
-        onSignOut={handleSignOut}
-      />
+      {!isRestoringSession && !sessionRestoreError && (
+        <TopBar
+          currentRoute={route}
+          isAuthenticated={Boolean(user)}
+          userRole={user?.role}
+          onNavigate={navigate}
+          onSignOut={handleSignOut}
+        />
+      )}
 
-      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
-        {route === '/urgent' ? (
-          <UrgentHelpPage onReturn={() => navigate(isAdviser ? '/adviser' : '/')} />
-        ) : import.meta.env.DEV && route === '/demo' ? (
-          DemoConsolePage && (
-            <Suspense fallback={<p className="text-sm text-[#52655e]">{STRINGS.common.loading}</p>}>
-              <DemoConsolePage onStateMutated={refreshStudentState} />
-            </Suspense>
-          )
+      <main
+        id="main-content"
+        className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 sm:py-4"
+      >
+        {isRestoringSession ? (
+          <p role="status" className="m-auto text-sm text-[#52655e]">
+            {STRINGS.session.restoring}
+          </p>
+        ) : sessionRestoreError ? (
+          <section
+            role="alert"
+            className="m-auto w-full max-w-lg rounded-xl border border-[#e1e6e3] bg-white p-6 text-center"
+          >
+            <h1 className="text-xl font-bold text-[#132620]">
+              {STRINGS.session.restoreFailedHeading}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[#52655e]">
+              {sessionRestoreError}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setRestoreAttempt((attempt) => attempt + 1)}
+                className="min-h-[44px] rounded-lg bg-[#1a6354] px-4 py-2 text-sm font-semibold text-white hover:bg-[#144f43]"
+              >
+                {STRINGS.session.retry}
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="min-h-[44px] rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-semibold text-[#132620] hover:bg-[#f3f5f4]"
+              >
+                {STRINGS.brand.signOut}
+              </button>
+            </div>
+          </section>
+        ) : route === '/urgent' ? (
+          <UrgentHelpPage
+            intelligence={urgentIntelligence}
+            onReturn={() => {
+              setUrgentIntelligence(null);
+              navigate(isAdviser ? '/adviser' : '/');
+            }}
+          />
         ) : route === '/support' ? (
           <SupportPage items={supportItems} />
         ) : !user ? (
           <AuthPage
             onLogin={handleLogin}
-            onOpenDemo={() => navigate('/demo')}
             errorMsg={errorMsg}
           />
         ) : isAdviser ? (
@@ -322,6 +446,9 @@ export default function App() {
             requestId={draftRequest.requestId}
             shares={draftRequest.shares}
             intelligence={draftRequest.intelligence}
+            showIntelligencePopup={showIntelligencePopup}
+            onCloseIntelligencePopup={() => setShowIntelligencePopup(false)}
+            onOpenIntelligencePopup={() => setShowIntelligencePopup(true)}
             onApproveDecisions={handleApproveDecisions}
             onDiscardRequest={handleDiscardRequest}
             onBackHome={() => navigate('/')}
@@ -406,6 +533,25 @@ export default function App() {
           errorMsg={offerErrorMsg}
         />
       )}
+      {user &&
+        !isAdviser &&
+        isCheckinPromptOpen &&
+        !activeOffer &&
+        waitlist?.entry &&
+        ['waiting', 'offered'].includes(waitlist.entry.status) &&
+        route !== '/urgent' && (
+          <CheckinPromptModal
+            isDue={
+              Boolean(waitlist.entry.next_checkin_due_at) &&
+              Date.parse(waitlist.entry.next_checkin_due_at ?? '') <= Date.now()
+            }
+            onCheckin={() => {
+              setIsCheckinPromptOpen(false);
+              navigate('/checkin');
+            }}
+            onDismiss={() => setIsCheckinPromptOpen(false)}
+          />
+        )}
     </div>
   );
 }

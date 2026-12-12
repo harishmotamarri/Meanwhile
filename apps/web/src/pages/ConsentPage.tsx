@@ -1,6 +1,6 @@
 import { Lock, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { IntelligenceSummary } from '../components/IntelligenceSummary';
+import { IntelligenceDialog } from '../components/IntelligenceDialog';
 import { CHAR_LIMITS } from '../lib/limits';
 import { STRINGS } from '../strings/en';
 import type { IntelligenceResult, RequestShare } from '../types';
@@ -9,6 +9,9 @@ interface ConsentPageProps {
   requestId: string;
   shares: RequestShare[];
   intelligence?: IntelligenceResult;
+  showIntelligencePopup: boolean;
+  onCloseIntelligencePopup: () => void;
+  onOpenIntelligencePopup: () => void;
   onApproveDecisions: (
     requestId: string,
     decisions: Array<{ share_id: string; decision: 'approve' | 'withhold'; edited_text?: string }>,
@@ -22,6 +25,9 @@ export function ConsentPage({
   requestId,
   shares,
   intelligence,
+  showIntelligencePopup,
+  onCloseIntelligencePopup,
+  onOpenIntelligencePopup,
   onApproveDecisions,
   onDiscardRequest,
   onBackHome,
@@ -77,9 +83,20 @@ export function ConsentPage({
         <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#52655e]">
           {STRINGS.consent.subheading}
         </p>
+        {intelligence && (
+          <button
+            type="button"
+            onClick={onOpenIntelligencePopup}
+            className="mt-3 min-h-[40px] rounded-lg border border-[#d8e5e0] bg-white px-4 py-2 text-xs font-semibold text-[#1a6354] hover:bg-[#f3f8f6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+          >
+            {STRINGS.intelligence.reopenAnalysis}
+          </button>
+        )}
       </div>
 
-      {intelligence && <IntelligenceSummary result={intelligence} />}
+      {intelligence && showIntelligencePopup && (
+        <IntelligenceDialog result={intelligence} onClose={onCloseIntelligencePopup} />
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         {shares.map((share) => {
