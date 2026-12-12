@@ -840,8 +840,8 @@ async function startServer() {
     store.runSchedulerTick().catch(() => {});
   }, SN_POLL_SECONDS * 1000);
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Meanwhile server running on http://0.0.0.0:${port}`);
+  app.listen(port, '127.0.0.1', () => {
+    console.log(`Meanwhile server running on http://127.0.0.1:${port}`);
   });
 }
 

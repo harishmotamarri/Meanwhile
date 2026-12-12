@@ -4,7 +4,7 @@ export const STRINGS = {
     tagline: 'A waiting list that waits with you',
     skipToContent: 'Skip to main content',
     mockAuthBanner:
-      'Preview sign-in is active for testing. Choose a student or Wellbeing Adviser profile below to continue.',
+      'Preview sign-in is active for testing. Continue with the single student profile or sign in as the Wellbeing Adviser.',
     urgentQuickAction: 'Urgent help',
     signOut: 'Sign out',
   },
@@ -24,7 +24,7 @@ export const STRINGS = {
     roleLegend: 'Account role',
     roleStudent: 'Student',
     roleAdviser: 'Wellbeing Adviser',
-    studentLabel: 'Choose student profile',
+    studentLabel: 'Student profile',
     adviserLabel: 'Wellbeing Adviser profile',
     minorTag: 'Under 18 account',
     signInButton: 'Continue as selected student',

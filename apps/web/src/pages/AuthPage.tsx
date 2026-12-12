@@ -2,24 +2,6 @@ import { Info, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { STRINGS } from '../strings/en';
 
-const STUDENT_PROFILES = [
-  { ref: 'STU-AISHA', name: 'Aisha Khan', note: 'Undergraduate (Demo lead)', isMinor: false },
-  { ref: 'STU-KABIR', name: 'Kabir Mehta', note: 'Under 18 test account', isMinor: true },
-  {
-    ref: 'STU-ROHAN',
-    name: 'Rohan Verma',
-    note: 'Waiting student (earliest joined)',
-    isMinor: false,
-  },
-  {
-    ref: 'STU-MEERA',
-    name: 'Meera Nair',
-    note: 'Waiting student (Adviser priority)',
-    isMinor: false,
-  },
-  { ref: 'STU-ZOYA', name: 'Zoya Siddiqui', note: 'Confirmed session holder', isMinor: false },
-];
-
 const ADVISER_PROFILES = [
   {
     ref: 'ADV-MEERA-S',
@@ -36,11 +18,10 @@ interface AuthPageProps {
 
 export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
   const [accountRole, setAccountRole] = useState<'student' | 'adviser'>('student');
-  const [selectedStudentRef, setSelectedStudentRef] = useState('STU-AISHA');
   const [selectedAdviserRef, setSelectedAdviserRef] = useState('ADV-MEERA-S');
   const [busy, setBusy] = useState(false);
 
-  const activeRef = accountRole === 'adviser' ? selectedAdviserRef : selectedStudentRef;
+  const activeRef = accountRole === 'adviser' ? selectedAdviserRef : 'STU-AISHA';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,24 +87,13 @@ export function AuthPage({ onLogin, onOpenDemo, errorMsg }: AuthPageProps) {
 
         {accountRole === 'student' ? (
           <>
-            <label
-              htmlFor="student-profile-select"
-              className="block text-sm font-semibold text-[#132620]"
-            >
+            <span className="block text-sm font-semibold text-[#132620]">
               {STRINGS.auth.studentLabel}
-            </label>
-            <select
-              id="student-profile-select"
-              value={selectedStudentRef}
-              onChange={(e) => setSelectedStudentRef(e.target.value)}
-              className="mt-2 block min-h-[44px] w-full rounded-lg border border-[#e1e6e3] bg-white px-3.5 py-2 text-sm text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-            >
-              {STUDENT_PROFILES.map((p) => (
-                <option key={p.ref} value={p.ref}>
-                  {p.name} ({p.ref}) — {p.note}
-                </option>
-              ))}
-            </select>
+            </span>
+            <div className="mt-2 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-3">
+              <p className="text-sm font-semibold text-[#132620]">Aisha Khan</p>
+              <p className="mt-0.5 font-mono-num text-xs text-[#52655e]">STU-AISHA</p>
+            </div>
           </>
         ) : (
           <>
