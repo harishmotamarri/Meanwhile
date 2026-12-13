@@ -340,17 +340,9 @@ export const STRINGS = {
   },
   prioritySimulation: {
     heading: 'Waiting list priority simulation',
-    subheading:
-      'Practice how random, simulated priority changes affect the waiting order using fictional student profiles.',
     modeLabel: 'Simulation mode · sample data only',
-    safetyNote:
-      'This simulation uses sample data only. Random priority changes never update real student applications or the live waiting list.',
     currentQueueLabel: 'Current simulated waiting list',
-    visualBoardHeading: 'Priority movement board',
-    visualBoardDescription:
-      'Use a one-off random change or run the simulation to watch green student markers move.',
     boardLabel: 'Simulated queue position board',
-    activeMarkerLabel: 'Student application',
     positionLabel: 'Position',
     daysWaitingLabel: 'days waiting',
     randomChangeButton: 'Random priority change',

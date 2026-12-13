@@ -47,7 +47,7 @@ describe('PrioritySimulation', () => {
     renderSimulation();
 
     expect(container.textContent).toContain(STRINGS.prioritySimulation.modeLabel);
-    expect(container.textContent).toContain(STRINGS.prioritySimulation.safetyNote);
+    expect(container.textContent).not.toContain('This simulation uses sample data only.');
     expect(container.textContent).toContain('Aisha Khan');
     expect(container.textContent).toContain('Meera Nair');
     expect(container.textContent).toContain('SIM-1041');

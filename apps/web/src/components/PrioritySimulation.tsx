@@ -188,36 +188,16 @@ export function PrioritySimulation() {
               <ArrowDownUp className="h-5 w-5 text-[#1a6354]" aria-hidden="true" />
               {STRINGS.prioritySimulation.heading}
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#52655e]">
-              {STRINGS.prioritySimulation.subheading}
-            </p>
           </div>
           <span className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-[#cfe4dc] bg-white px-3 py-1.5 text-xs font-bold text-[#164b3e]">
             {STRINGS.prioritySimulation.modeLabel}
           </span>
         </div>
-        <p className="mt-4 rounded-lg border border-[#e1e6e3] bg-white/80 px-3 py-2 text-xs leading-relaxed text-[#52655e]">
-          {STRINGS.prioritySimulation.safetyNote}
-        </p>
       </div>
 
       <div className="p-4 sm:p-6">
         <div className="mb-6">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-[#132620]">
-                {STRINGS.prioritySimulation.visualBoardHeading}
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#52655e]">
-                {STRINGS.prioritySimulation.visualBoardDescription}
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#164b3e]">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#1a6354]" aria-hidden="true" />
-              {STRINGS.prioritySimulation.activeMarkerLabel}
-            </span>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={randomizePriority}
