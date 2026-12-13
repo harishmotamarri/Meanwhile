@@ -21,6 +21,7 @@ import { STRINGS } from './strings/en';
 import type {
   ActiveOffer,
   BriefItem,
+  ClarificationAnswer,
   IntelligenceResult,
   NotificationItem,
   RequestShare,
@@ -264,10 +265,20 @@ export default function App() {
     rawText: string,
     availabilityBlocks?: AvailabilityCell[],
     schedulingNote?: string,
+    clarificationSessionId?: string,
+    clarificationAnswers?: ClarificationAnswer[],
+    clientSubmissionId?: string,
   ) => {
     setErrorMsg(null);
     try {
-      const res = await api.createRequest(rawText, availabilityBlocks, schedulingNote);
+      const res = await api.createRequest(
+        rawText,
+        availabilityBlocks,
+        schedulingNote,
+        clarificationSessionId,
+        clarificationAnswers,
+        clientSubmissionId,
+      );
       if (res.safety_triggered) {
         setUrgentIntelligence(res.intelligence ?? null);
         navigate('/urgent');
@@ -455,6 +466,10 @@ export default function App() {
           <IntakePage
             initialAvailability={availability}
             onSubmitIntake={handleSubmitIntake}
+            onSafetyTriggered={(intel) => {
+              setUrgentIntelligence(intel ?? null);
+              navigate('/urgent');
+            }}
             errorMsg={errorMsg}
           />
         ) : route === '/consent' && draftRequest ? (

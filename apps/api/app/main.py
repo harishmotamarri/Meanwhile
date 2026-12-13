@@ -37,6 +37,8 @@ from app.schemas import (
     BriefUpdateInput,
     ChatbotRequest,
     CheckinInput,
+    ClarificationStartInput,
+    ClarificationStepInput,
     ClockAdvanceInput,
     CreateRequestInput,
     DemoConfigInput,
@@ -330,6 +332,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "mock_auth": cfg.mock_auth,
         }
 
+    @app.post("/api/intake/clarify/start")
+    async def intake_clarify_start(
+        body: ClarificationStartInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return await store.start_clarification(claims["sub"], body.raw_text)
+
+    @app.post("/api/intake/clarify/{session_id}/step")
+    async def intake_clarify_step(
+        session_id: str,
+        body: ClarificationStepInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return await store.step_clarification(
+                claims["sub"],
+                session_id,
+                answers=[a.model_dump() for a in body.answers],
+                finish_early=body.finish_early,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @app.get("/api/intake/clarify/{session_id}")
+    async def intake_clarify_get(
+        session_id: str,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return store.get_clarification_session(claims["sub"], session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     @app.post("/api/requests")
     async def create_request(
         body: CreateRequestInput, claims: dict[str, Any] = Depends(get_current_user)
@@ -344,7 +383,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     else None
                 ),
                 scheduling_note=body.scheduling_note,
+                clarification_session_id=body.clarification_session_id,
+                clarification_answers=(
+                    [a.model_dump() for a in body.clarification_answers]
+                    if body.clarification_answers is not None
+                    else None
+                ),
+                client_submission_id=body.client_submission_id,
             )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except GroqUnavailableError as exc:
             raise HTTPException(
                 status_code=502,

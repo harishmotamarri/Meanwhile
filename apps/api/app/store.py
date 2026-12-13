@@ -15,6 +15,11 @@ from app.assignment import (
 )
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
+from app.followup import (
+    MAX_FOLLOWUP_QUESTIONS,
+    build_complete_intake_context,
+    generate_followup_questions,
+)
 from app.intelligence import analyze_student_text, analyze_student_text_with_groq
 from app.prioritization import (
     StudentPriorityEvaluation,
@@ -79,6 +84,24 @@ class RequestRec:
     risk_basis: list[str] = field(default_factory=list)
     availability_shared: bool = False
     scheduling_note: str | None = None
+    clarification_data: dict[str, Any] | None = None
+
+
+@dataclass
+class ClarificationSessionRec:
+    id: str
+    user_id: str
+    initial_text: str
+    questions: list[dict[str, Any]]
+    answers: list[dict[str, Any]]
+    completion_status: (
+        str  # awaiting_clarification | ready_for_intake | completed | safety_triggered
+    )
+    reason: str
+    used_fallback: bool
+    final_request_id: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass
@@ -203,6 +226,8 @@ class MeanwhileStore:
         self.users: dict[str, UserRec] = {}
         self.users_by_ref: dict[str, UserRec] = {}
         self.requests: dict[str, RequestRec] = {}
+        self.clarification_sessions: dict[str, ClarificationSessionRec] = {}
+        self._submission_request_map: dict[tuple[str, str], dict[str, Any]] = {}
         self.shares: dict[str, ShareRec] = {}
         self.waitlist: dict[str, WaitlistEntryRec] = {}
         self.availability: dict[str, dict[tuple[int, str], bool]] = {}
@@ -229,6 +254,8 @@ class MeanwhileStore:
             self.users.clear()
             self.users_by_ref.clear()
             self.requests.clear()
+            self.clarification_sessions.clear()
+            self._submission_request_map.clear()
             self.shares.clear()
             self.waitlist.clear()
             self.availability.clear()
@@ -694,6 +721,192 @@ class MeanwhileStore:
             now=now,
         )
 
+    async def start_clarification(
+        self,
+        user_id: str,
+        raw_text: str,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        safety = evaluate_safety(raw_text)
+        if safety.triggered:
+            # Deterministic safety workflow runs immediately without waiting for clarification
+            return await self.create_request(user_id, raw_text)
+
+        gen_res, used_fallback = await generate_followup_questions(
+            initial_message=raw_text,
+            qa_history=[],
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        questions_payload = [q.model_dump() for q in gen_res.questions[:MAX_FOLLOWUP_QUESTIONS]]
+        with self._lock:
+            session_id = str(uuid.uuid4())
+            session = ClarificationSessionRec(
+                id=session_id,
+                user_id=user_id,
+                initial_text=raw_text.strip(),
+                questions=questions_payload,
+                answers=[],
+                completion_status=gen_res.completion_status,
+                reason=gen_res.reason,
+                used_fallback=used_fallback,
+                created_at=now,
+                updated_at=now,
+            )
+            self.clarification_sessions[session_id] = session
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="intake.clarification_started",
+                entity_type="clarification_session",
+                entity_id=session_id,
+                metadata={
+                    "needs_follow_up": gen_res.needs_follow_up,
+                    "question_count": len(questions_payload),
+                    "used_fallback": used_fallback,
+                },
+            )
+            return {
+                "safety_triggered": False,
+                "session_id": session_id,
+                "initial_text": session.initial_text,
+                "needs_follow_up": gen_res.needs_follow_up,
+                "reason": gen_res.reason,
+                "questions": questions_payload,
+                "answers": [],
+                "completion_status": gen_res.completion_status,
+                "used_fallback": used_fallback,
+                "max_questions": MAX_FOLLOWUP_QUESTIONS,
+            }
+
+    async def step_clarification(
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        answers: list[dict[str, Any]],
+        finish_early: bool = False,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            session = self.clarification_sessions.get(session_id)
+            if not session:
+                raise KeyError("clarification_session_not_found")
+            if session.user_id != user_id:
+                raise PermissionError("clarification_forbidden")
+
+            # Deterministic safety check on any new/edited student answer BEFORE LLM processing
+            for item in answers:
+                ans_text = str(item.get("answer") or "").strip()
+                if ans_text and not item.get("skipped") and evaluate_safety(ans_text).triggered:
+                    session.completion_status = "safety_triggered"
+                    session.updated_at = now
+                    combined_for_safety = f"{session.initial_text}\n{ans_text}"
+                    return await self.create_request(user_id, combined_for_safety)
+
+            by_qid: dict[str, dict[str, Any]] = {
+                str(a["question_id"]): dict(a) for a in session.answers
+            }
+            for item in answers:
+                qid = str(item["question_id"])
+                skipped = bool(item.get("skipped", False))
+                ans_text = None if skipped else (str(item.get("answer") or "").strip() or None)
+                if not skipped and ans_text is None:
+                    skipped = True
+                by_qid[qid] = {
+                    "question_id": qid,
+                    "question": str(item.get("question", "")).strip(),
+                    "answer": ans_text,
+                    "skipped": skipped,
+                }
+            # Preserve question order
+            ordered_ids = [str(q["id"]) for q in session.questions]
+            ordered_answers: list[dict[str, Any]] = [
+                by_qid[qid] for qid in ordered_ids if qid in by_qid
+            ]
+            for qid, val in by_qid.items():
+                if qid not in ordered_ids:
+                    ordered_answers.append(val)
+            session.answers = ordered_answers[:MAX_FOLLOWUP_QUESTIONS]
+            session.updated_at = now
+            initial_text = session.initial_text
+            qa_snapshot = list(session.answers)
+            existing_q_count = len(session.questions)
+
+        if finish_early or len(qa_snapshot) >= MAX_FOLLOWUP_QUESTIONS:
+            with self._lock:
+                session.completion_status = "ready_for_intake"
+                session.reason = (
+                    "Student chose to proceed to review."
+                    if finish_early
+                    else "Maximum follow-up limit reached."
+                )
+                return self.get_clarification_session(user_id, session_id)
+
+        # Check if all currently generated questions have been answered/skipped
+        answered_ids = {str(a["question_id"]) for a in qa_snapshot}
+        pending_questions = [q for q in session.questions if str(q["id"]) not in answered_ids]
+        if pending_questions:
+            with self._lock:
+                session.completion_status = "awaiting_clarification"
+                return self.get_clarification_session(user_id, session_id)
+
+        # Ask LLM if any further clarification is needed (within max 5 total)
+        if existing_q_count >= MAX_FOLLOWUP_QUESTIONS:
+            with self._lock:
+                session.completion_status = "ready_for_intake"
+                return self.get_clarification_session(user_id, session_id)
+
+        gen_res, used_fallback = await generate_followup_questions(
+            initial_message=initial_text,
+            qa_history=qa_snapshot,
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        with self._lock:
+            existing_norms = {str(q["question"]).strip().lower() for q in session.questions}
+            new_questions = [
+                q.model_dump()
+                for q in gen_res.questions
+                if q.question.strip().lower() not in existing_norms
+            ]
+            remaining = max(0, MAX_FOLLOWUP_QUESTIONS - len(session.questions))
+            to_add = new_questions[:remaining]
+            if to_add:
+                session.questions.extend(to_add)
+                session.completion_status = "awaiting_clarification"
+            else:
+                session.completion_status = "ready_for_intake"
+            session.reason = gen_res.reason
+            session.used_fallback = session.used_fallback or used_fallback
+            session.updated_at = now
+            return self.get_clarification_session(user_id, session_id)
+
+    def get_clarification_session(self, user_id: str, session_id: str) -> dict[str, Any]:
+        with self._lock:
+            session = self.clarification_sessions.get(session_id)
+            if not session:
+                raise KeyError("clarification_session_not_found")
+            if session.user_id != user_id:
+                raise PermissionError("clarification_forbidden")
+            return {
+                "safety_triggered": False,
+                "session_id": session.id,
+                "initial_text": session.initial_text,
+                "needs_follow_up": session.completion_status == "awaiting_clarification",
+                "reason": session.reason,
+                "questions": session.questions,
+                "answers": session.answers,
+                "completion_status": session.completion_status,
+                "used_fallback": session.used_fallback,
+                "final_request_id": session.final_request_id,
+                "max_questions": MAX_FOLLOWUP_QUESTIONS,
+            }
+
     async def create_request(
         self,
         user_id: str,
@@ -701,16 +914,73 @@ class MeanwhileStore:
         *,
         availability_blocks: list[dict[str, Any]] | None = None,
         scheduling_note: str | None = None,
+        clarification_session_id: str | None = None,
+        clarification_answers: list[dict[str, Any]] | None = None,
+        client_submission_id: str | None = None,
     ) -> dict[str, Any]:
         now = self.clock.now()
+        with self._lock:
+            if (
+                client_submission_id
+                and (user_id, client_submission_id) in self._submission_request_map
+            ):
+                return self._submission_request_map[(user_id, client_submission_id)]
+            qa_history: list[dict[str, Any]] = []
+            session: ClarificationSessionRec | None = None
+            if clarification_session_id:
+                session = self.clarification_sessions.get(clarification_session_id)
+                if session and session.user_id != user_id:
+                    raise PermissionError("clarification_forbidden")
+                if (
+                    session
+                    and session.final_request_id
+                    and session.final_request_id in self.requests
+                ):
+                    existing_req = self.requests[session.final_request_id]
+                    return {
+                        "safety_triggered": existing_req.safety_flagged,
+                        "request_id": existing_req.id,
+                        "status": existing_req.status,
+                        "shares": [
+                            self._serialize_share(self.shares[sid])
+                            for sid in existing_req.share_ids
+                            if sid in self.shares
+                        ],
+                    }
+                if session:
+                    qa_history = list(session.answers)
+            if clarification_answers is not None:
+                qa_history = [
+                    {
+                        "question_id": str(a["question_id"]),
+                        "question": str(a.get("question", "")).strip(),
+                        "answer": (
+                            None
+                            if a.get("skipped")
+                            else (str(a.get("answer") or "").strip() or None)
+                        ),
+                        "skipped": bool(a.get("skipped", False))
+                        or not bool(str(a.get("answer") or "").strip()),
+                    }
+                    for a in clarification_answers[:MAX_FOLLOWUP_QUESTIONS]
+                ]
+
+        complete_context = build_complete_intake_context(raw_text, qa_history)
         safety = evaluate_safety(raw_text)
+        if not safety.triggered:
+            for item in qa_history:
+                ans = str(item.get("answer") or "").strip()
+                if ans and not item.get("skipped") and evaluate_safety(ans).triggered:
+                    safety = evaluate_safety(ans)
+                    break
+
         with self._lock:
             user_checkins = [c for c in self.checkins if c.user_id == user_id]
         if safety.triggered:
-            intelligence = analyze_student_text(raw_text, user_checkins)
+            intelligence = analyze_student_text(complete_context, user_checkins)
         else:
             intelligence = await analyze_student_text_with_groq(
-                raw_text,
+                complete_context,
                 user_checkins,
                 groq_mode=self.groq_mode,
                 groq_api_key=self.groq_api_key,
@@ -758,14 +1028,14 @@ class MeanwhileStore:
 
         try:
             split_out: SplitOutput = await split_student_request(
-                raw_text,
+                complete_context,
                 groq_mode=self.groq_mode,
                 groq_api_key=self.groq_api_key,
                 groq_model=self.groq_model,
                 timeout_seconds=self.groq_timeout_seconds,
             )
         except Exception:
-            split_out = rule_based_split(raw_text)
+            split_out = rule_based_split(complete_context)
 
         with self._lock:
             req_id = str(uuid.uuid4())
@@ -814,6 +1084,24 @@ class MeanwhileStore:
                 share_ids.append(share_id)
                 shares_payload.append(self._serialize_share(share))
 
+            clarification_summary = (
+                {
+                    "initial_message": raw_text.strip(),
+                    "qa": qa_history,
+                    "skipped_count": sum(1 for item in qa_history if item.get("skipped")),
+                    "primary_need": next(
+                        (n.category for n in split_out.needs if n.recipient_code == "wellbeing"),
+                        "Wellbeing support",
+                    ),
+                    "side_needs": [
+                        {"recipient_code": n.recipient_code, "category": n.category}
+                        for n in split_out.needs
+                        if n.recipient_code != "wellbeing"
+                    ],
+                }
+                if qa_history
+                else None
+            )
             self.requests[req_id] = RequestRec(
                 id=req_id,
                 user_id=user_id,
@@ -828,7 +1116,12 @@ class MeanwhileStore:
                 risk_basis=risk["basis"],
                 availability_shared=has_selected_availability or bool(clean_note),
                 scheduling_note=clean_note or self.scheduling_notes.get(user_id),
+                clarification_data=clarification_summary,
             )
+            if session is not None:
+                session.completion_status = "completed"
+                session.final_request_id = req_id
+                session.updated_at = now
             eval_rec = self._recalculate_student_priority(user_id, now=now)
             if eval_rec is not None:
                 intelligence["priorityScore"] = eval_rec.score
@@ -840,7 +1133,7 @@ class MeanwhileStore:
                 entity_id=req_id,
                 metadata={"share_count": len(share_ids), "used_fallback": split_out.used_fallback},
             )
-            return {
+            result_payload = {
                 "safety_triggered": False,
                 "request_id": req_id,
                 "status": "pending_consent",
@@ -848,6 +1141,9 @@ class MeanwhileStore:
                 "intelligence": intelligence,
                 "shares": shares_payload,
             }
+            if client_submission_id:
+                self._submission_request_map[(user_id, client_submission_id)] = result_payload
+            return result_payload
 
     async def apply_approval(
         self, user_id: str, request_id: str, decisions: list[dict[str, Any]]
@@ -2118,6 +2414,11 @@ class MeanwhileStore:
                 },
                 "approved_shares": visible_shares,
                 "tasks": linked_tasks,
+                "clarification": (
+                    req.clarification_data
+                    if approved_wellbeing_share and not req.safety_flagged
+                    else None
+                ),
             }
 
     async def approve_waitlist_by_adviser(

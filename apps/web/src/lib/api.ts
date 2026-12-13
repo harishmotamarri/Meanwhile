@@ -11,6 +11,8 @@ import type {
   AuditLogEntry,
   AvailabilityResponse,
   BriefItem,
+  ClarificationAnswer,
+  ClarificationSessionResponse,
   IntelligenceResult,
   DemoStateResponse,
   NotificationItem,
@@ -138,10 +140,37 @@ export const api = {
 
   getWaitlistMe: () => requestJson<WaitlistMeResponse>('/waitlist/me'),
 
+  startClarification: (rawText: string) =>
+    requestJson<ClarificationSessionResponse>('/intake/clarify/start', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: rawText }),
+    }),
+
+  stepClarification: (
+    sessionId: string,
+    answers: ClarificationAnswer[],
+    finishEarly = false,
+  ) =>
+    requestJson<ClarificationSessionResponse>(
+      `/intake/clarify/${encodeURIComponent(sessionId)}/step`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answers, finish_early: finishEarly }),
+      },
+    ),
+
+  getClarificationSession: (sessionId: string) =>
+    requestJson<ClarificationSessionResponse>(
+      `/intake/clarify/${encodeURIComponent(sessionId)}`,
+    ),
+
   createRequest: (
     rawText: string,
     availabilityBlocks?: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>,
     schedulingNote?: string,
+    clarificationSessionId?: string,
+    clarificationAnswers?: ClarificationAnswer[],
+    clientSubmissionId?: string,
   ) =>
     requestJson<{
       safety_triggered: boolean;
@@ -156,6 +185,9 @@ export const api = {
         raw_text: rawText,
         ...(availabilityBlocks ? { availability_blocks: availabilityBlocks } : {}),
         ...(schedulingNote?.trim() ? { scheduling_note: schedulingNote.trim() } : {}),
+        ...(clarificationSessionId ? { clarification_session_id: clarificationSessionId } : {}),
+        ...(clarificationAnswers ? { clarification_answers: clarificationAnswers } : {}),
+        ...(clientSubmissionId ? { client_submission_id: clientSubmissionId } : {}),
       }),
     }),
 

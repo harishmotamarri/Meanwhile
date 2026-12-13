@@ -38,6 +38,36 @@ export interface IntelligenceResult {
   explanation: string;
 }
 
+export interface FollowUpQuestion {
+  id: string;
+  question: string;
+  type: 'single_choice' | 'short_text';
+  options: string[];
+  required: boolean;
+}
+
+export interface ClarificationAnswer {
+  question_id: string;
+  question: string;
+  answer: string | null;
+  skipped: boolean;
+}
+
+export interface ClarificationSessionResponse {
+  safety_triggered: boolean;
+  session_id?: string;
+  initial_text?: string;
+  needs_follow_up?: boolean;
+  reason?: string;
+  questions?: FollowUpQuestion[];
+  answers?: ClarificationAnswer[];
+  completion_status?: 'awaiting_clarification' | 'ready_for_intake' | 'completed' | 'safety_triggered';
+  used_fallback?: boolean;
+  max_questions?: number;
+  request_id?: string;
+  intelligence?: IntelligenceResult;
+}
+
 export interface RequestShare {
   id: string;
   request_id: string;
@@ -437,5 +467,12 @@ export interface AdviserRequestDetail {
     approved_at: string | null;
     escalated_at: string | null;
   }>;
+  clarification?: {
+    initial_message: string;
+    qa: ClarificationAnswer[];
+    skipped_count: number;
+    primary_need: string;
+    side_needs: Array<{ recipient_code: string; category: string }>;
+  } | null;
   tasks: AdviserTask[];
 }
