@@ -12,6 +12,8 @@ import { CHAR_LIMITS, getCharacterLimitState } from '../lib/limits';
 import { STRINGS } from '../strings/en';
 
 interface IntakePageProps {
+  initialRawText?: string;
+  isDemoScenario?: boolean;
   initialAvailability?: AvailabilityCell[];
   onSubmitIntake: (
     rawText: string,
@@ -22,11 +24,13 @@ interface IntakePageProps {
 }
 
 export function IntakePage({
+  initialRawText = '',
+  isDemoScenario = false,
   initialAvailability,
   onSubmitIntake,
   errorMsg,
 }: IntakePageProps) {
-  const [rawText, setRawText] = useState('');
+  const [rawText, setRawText] = useState(initialRawText);
   const [shareAvailability, setShareAvailability] = useState(true);
   const [cells, setCells] = useState<AvailabilityCell[]>(() =>
     initialAvailability && initialAvailability.length > 0
@@ -63,7 +67,11 @@ export function IntakePage({
           <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#52655e]">
             {STRINGS.intake.subheading}
           </p>
-
+          {isDemoScenario && (
+            <p className="mt-3 rounded-lg bg-[#f0f8f5] px-3 py-2 text-xs leading-relaxed text-[#42564f]">
+              {STRINGS.demoFlow.intakeHint}
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">

@@ -31,6 +31,7 @@ export function HomePage({
   const entry = waitlist?.entry ?? null;
   const bookedSlot = waitlist?.booked_slot ?? null;
   const requests = waitlist?.requests ?? [];
+  const isAishaDemo = user.mock_auth === true && user.student_ref === 'STU-AISHA';
   const shares = requests.flatMap((r) => r.shares);
   const pendingReq = requests.find(
     (r) => r.status === 'pending_consent' || r.status === 'clarification_requested',
@@ -68,6 +69,29 @@ export function HomePage({
           <span>{STRINGS.brand.signOut}</span>
         </button>
       </header>
+
+      {isAishaDemo && (
+        <section
+          aria-labelledby="aisha-demo-heading"
+          className="flex flex-col gap-4 rounded-xl border border-[#cfe4dc] bg-[#f0f8f5] p-5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="max-w-prose">
+            <h2 id="aisha-demo-heading" className="text-sm font-bold text-[#132620]">
+              {STRINGS.demoFlow.heading}
+            </h2>
+            <p className="mt-1 text-sm leading-relaxed text-[#42564f]">
+              {STRINGS.demoFlow.description}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('/intake')}
+            className="min-h-[44px] shrink-0 rounded-lg bg-[#1a6354] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#144f43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+          >
+            {STRINGS.demoFlow.startButton}
+          </button>
+        </section>
+      )}
 
       {/* Primary focal card: Waiting list status + session summary */}
       <section

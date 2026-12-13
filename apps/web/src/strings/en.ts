@@ -33,6 +33,16 @@ export const STRINGS = {
     heroSummary:
       'While you wait for a counselling session, Meanwhile checks in weekly, keeps practical department requests separate from wellbeing notes, and offers open earlier slots that match your schedule.',
   },
+  demoFlow: {
+    heading: "Aisha's demo journey",
+    description:
+      'Follow one fictional support request from Aisha’s own words, through her sharing choices, to a wellbeing adviser’s review.',
+    startButton: 'Start Aisha’s demo request',
+    intakeHint:
+      'Demo scenario: Aisha’s example is ready to review. Nothing is submitted or shared until you choose to continue and approve each recipient.',
+    sampleComplaint:
+      'I have been feeling overwhelmed and struggling to sleep ahead of next week exams. I also need an assignment deadline extension from my academic department and a quieter hostel room arrangement.',
+  },
   home: {
     greetingPrefix: 'Welcome,',
     minorNoticeTitle: 'Age-appropriate care notice',

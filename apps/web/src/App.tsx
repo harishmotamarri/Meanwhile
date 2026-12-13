@@ -453,6 +453,12 @@ export default function App() {
           </Suspense>
         ) : route === '/intake' ? (
           <IntakePage
+            initialRawText={
+              user.mock_auth && user.student_ref === 'STU-AISHA'
+                ? STRINGS.demoFlow.sampleComplaint
+                : ''
+            }
+            isDemoScenario={user.mock_auth === true && user.student_ref === 'STU-AISHA'}
             initialAvailability={availability}
             onSubmitIntake={handleSubmitIntake}
             errorMsg={errorMsg}
