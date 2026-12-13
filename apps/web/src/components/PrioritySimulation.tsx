@@ -1,4 +1,4 @@
-import { ArrowDownUp, RotateCcw } from 'lucide-react';
+import { ArrowDownUp, FilePlus2, RotateCcw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { STRINGS } from '../strings/en';
 
@@ -12,12 +12,13 @@ interface SimulatedApplication {
 }
 
 interface PriorityComparison {
+  action: 'priority_change' | 'registration';
   before: SimulatedApplication[];
   after: SimulatedApplication[];
   applicationId: string;
-  fromPosition: number;
+  fromPosition: number | null;
   toPosition: number;
-  oldPriority: SimulatedPriority;
+  oldPriority: SimulatedPriority | null;
   newPriority: SimulatedPriority;
 }
 
@@ -59,6 +60,7 @@ function cloneSampleApplications(): SimulatedApplication[] {
 export function PrioritySimulation() {
   const [applications, setApplications] = useState(cloneSampleApplications);
   const [comparison, setComparison] = useState<PriorityComparison | null>(null);
+  const [complaintPriority, setComplaintPriority] = useState<SimulatedPriority>('Critical');
   const orderedApplications = useMemo(() => sortApplications(applications), [applications]);
   const rowElements = useRef(new Map<string, HTMLLIElement>());
   const previousPositions = useRef(new Map<string, number>());
@@ -129,6 +131,7 @@ export function PrioritySimulation() {
     const after = sortApplications(updatedApplications);
     setApplications(updatedApplications);
     setComparison({
+      action: 'priority_change',
       before,
       after,
       applicationId,
@@ -139,9 +142,34 @@ export function PrioritySimulation() {
     });
   };
 
+  const registerMockComplaint = () => {
+    const applicationId = `SIM-${1041 + applications.length}`;
+    const fifoOrder = Math.max(...applications.map((application) => application.fifoOrder)) + 1;
+    const newApplication: SimulatedApplication = {
+      id: applicationId,
+      waitingDays: 0,
+      priority: complaintPriority,
+      fifoOrder,
+    };
+    const before = orderedApplications;
+    const after = sortApplications([...applications, newApplication]);
+    setApplications((current) => [...current, newApplication]);
+    setComparison({
+      action: 'registration',
+      before,
+      after,
+      applicationId,
+      fromPosition: null,
+      toPosition: after.findIndex((application) => application.id === applicationId) + 1,
+      oldPriority: null,
+      newPriority: complaintPriority,
+    });
+  };
+
   const resetSimulation = () => {
     setApplications(cloneSampleApplications());
     setComparison(null);
+    setComplaintPriority('Critical');
   };
 
   return (
@@ -173,6 +201,47 @@ export function PrioritySimulation() {
       </div>
 
       <div className="p-4 sm:p-6">
+        <div className="mb-5 rounded-xl border border-[#cfe4dc] bg-[#f7fbf9] p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <label
+                htmlFor="mock-complaint-priority"
+                className="block text-xs font-semibold text-[#132620]"
+              >
+                {STRINGS.prioritySimulation.registrationPriorityLabel}
+              </label>
+              <p className="mt-1 text-xs leading-relaxed text-[#52655e]">
+                {STRINGS.prioritySimulation.registrationHint}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                id="mock-complaint-priority"
+                aria-label={STRINGS.prioritySimulation.registrationPriorityLabel}
+                value={complaintPriority}
+                onChange={(event) =>
+                  setComplaintPriority(event.target.value as SimulatedPriority)
+                }
+                className={`min-h-[40px] w-36 rounded-lg border px-3 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354] ${PRIORITY_STYLES[complaintPriority]}`}
+              >
+                {PRIORITIES.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {priority}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={registerMockComplaint}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1a6354] px-3 py-2 text-xs font-semibold text-white hover:bg-[#144f43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {STRINGS.prioritySimulation.registerButton}
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div className="mb-3 hidden grid-cols-[4.5rem_minmax(0,1fr)_10rem] gap-3 px-3 text-xs font-semibold text-[#52655e] sm:grid">
           <span>{STRINGS.prioritySimulation.positionLabel}</span>
           <span>{STRINGS.prioritySimulation.applicationLabel}</span>
@@ -245,12 +314,17 @@ export function PrioritySimulation() {
               aria-live="polite"
               className="mb-4 rounded-lg border border-[#cfe4dc] bg-[#f0f8f5] px-4 py-3 text-sm font-semibold text-[#164b3e]"
             >
-              {STRINGS.prioritySimulation.changeSummary
-                .replace('{applicationId}', comparison.applicationId)
-                .replace('{fromPosition}', String(comparison.fromPosition))
-                .replace('{oldPriority}', comparison.oldPriority)
-                .replace('{toPosition}', String(comparison.toPosition))
-                .replace('{newPriority}', comparison.newPriority)}
+              {comparison.action === 'registration'
+                ? STRINGS.prioritySimulation.registrationSummary
+                    .replace('{applicationId}', comparison.applicationId)
+                    .replace('{priority}', comparison.newPriority)
+                    .replace('{toPosition}', String(comparison.toPosition))
+                : STRINGS.prioritySimulation.changeSummary
+                    .replace('{applicationId}', comparison.applicationId)
+                    .replace('{fromPosition}', String(comparison.fromPosition))
+                    .replace('{oldPriority}', comparison.oldPriority ?? '')
+                    .replace('{toPosition}', String(comparison.toPosition))
+                    .replace('{newPriority}', comparison.newPriority)}
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               {(

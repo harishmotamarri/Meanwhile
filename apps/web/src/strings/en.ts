@@ -344,7 +344,11 @@ export const STRINGS = {
       'Practice how a Wellbeing Adviser priority change affects the waiting order using fictional applications.',
     modeLabel: 'Simulation mode · sample data only',
     safetyNote:
-      'This is a local simulation. Changing priorities here never updates real student applications or the live waiting list.',
+      'This is a local simulation. Complaints and priority changes here never update real student applications or the live waiting list.',
+    registrationPriorityLabel: 'Priority assigned by simulated adviser',
+    registrationHint:
+      'Register a fictional complaint to add it to this queue. The selected adviser priority determines its place; priority is never inferred from complaint text.',
+    registerButton: 'Register mock complaint',
     currentQueueLabel: 'Current simulated waiting list',
     positionLabel: 'Position',
     applicationLabel: 'Application ID · waiting duration',
@@ -356,6 +360,8 @@ export const STRINGS = {
     resetButton: 'Reset simulation',
     beforeLabel: 'Before change',
     afterLabel: 'After simulated change',
+    registrationSummary:
+      '{applicationId} registered with {priority} priority and placed at position {toPosition}.',
     changeSummary:
       '{applicationId} moved from position {fromPosition} ({oldPriority}) to position {toPosition} ({newPriority}).',
   },
