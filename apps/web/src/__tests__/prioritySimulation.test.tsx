@@ -30,7 +30,7 @@ describe('PrioritySimulation', () => {
 
   const changePriority = (applicationId: string, priority: string) => {
     const select = container.querySelector<HTMLSelectElement>(
-      `select[aria-label="${STRINGS.prioritySimulation.priorityForLabel} ${applicationId}"]`,
+      `select[aria-label^="${STRINGS.prioritySimulation.priorityForLabel} ${applicationId}"]`,
     );
     if (!select) throw new Error(`Priority selector not found for ${applicationId}`);
     act(() => {
@@ -52,8 +52,10 @@ describe('PrioritySimulation', () => {
 
     expect(container.textContent).toContain(STRINGS.prioritySimulation.modeLabel);
     expect(container.textContent).toContain(STRINGS.prioritySimulation.safetyNote);
+    expect(container.textContent).toContain('Aisha Khan');
+    expect(container.textContent).toContain('Meera Nair');
     expect(container.textContent).toContain('SIM-1041');
-    expect(container.textContent).toContain('28 days waiting');
+    expect(container.textContent).toContain('28d');
     expect(container.textContent).toContain('High');
     expect(container.querySelectorAll('[data-queue-dot]')).toHaveLength(6);
     expect(
@@ -89,7 +91,7 @@ describe('PrioritySimulation', () => {
     expect(container.querySelector(`[aria-label="${STRINGS.prioritySimulation.afterLabel}"]`))
       .toBeTruthy();
     expect(container.textContent).toContain(
-      'SIM-1045 moved from position 5 (Low) to position 3 (High).',
+      'Priya Iyer (SIM-1045) moved from position 5 (Low) to position 3 (High).',
     );
     expect(container.textContent).toContain('Before change');
     expect(container.textContent).toContain('After simulated change');
@@ -115,7 +117,7 @@ describe('PrioritySimulation', () => {
       container.querySelector(`[aria-label="${STRINGS.prioritySimulation.beforeLabel}"]`),
     ).toBeNull();
     const select = container.querySelector<HTMLSelectElement>(
-      `select[aria-label="${STRINGS.prioritySimulation.priorityForLabel} SIM-1045"]`,
+      `select[aria-label^="${STRINGS.prioritySimulation.priorityForLabel} SIM-1045"]`,
     );
     expect(select?.value).toBe('Low');
   });

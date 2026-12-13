@@ -348,21 +348,20 @@ export const STRINGS = {
     currentQueueLabel: 'Current simulated waiting list',
     visualBoardHeading: 'Priority movement board',
     visualBoardDescription:
-      'Change a priority below and watch its green marker move to the new queue position.',
+      'Change priority inside a student tile. Green markers take a randomized path to their new queue position.',
     boardLabel: 'Simulated queue position board',
-    activeMarkerLabel: 'Active application',
+    activeMarkerLabel: 'Student application',
     positionLabel: 'Position',
-    applicationLabel: 'Application ID · waiting duration',
     priorityLabel: 'Priority',
-    priorityForLabel: 'Simulated priority for',
+    priorityForLabel: 'Priority for',
     daysWaitingLabel: 'days waiting',
     fifoNote:
-      'Order is Critical → High → Medium → Low. Equal priorities stay FIFO: the earlier application keeps its place.',
+      'Final order is Critical → High → Medium → Low. Equal priorities stay FIFO; only the green marker path is randomized.',
     resetButton: 'Reset simulation',
     beforeLabel: 'Before change',
     afterLabel: 'After simulated change',
     changeSummary:
-      '{applicationId} moved from position {fromPosition} ({oldPriority}) to position {toPosition} ({newPriority}).',
+      '{studentName} ({applicationId}) moved from position {fromPosition} ({oldPriority}) to position {toPosition} ({newPriority}).',
   },
   checkin: {
     heading: 'Weekly check-in',
