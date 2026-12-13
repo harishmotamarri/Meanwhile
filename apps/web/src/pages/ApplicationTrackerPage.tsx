@@ -1,6 +1,7 @@
 import { Activity, ArrowRight, Check, Clock3, Film, TicketCheck } from 'lucide-react';
 import { formatIstDateTime } from '../lib/time';
 import { STRINGS } from '../strings/en';
+import { PrioritySimulation } from '../components/PrioritySimulation';
 import type { ActiveOffer, WaitlistMeResponse } from '../types';
 import type { AvailabilityCell } from '../lib/availability';
 import type { AppRoute } from '../components/TopBar';
@@ -403,6 +404,8 @@ export function ApplicationTrackerPage({
           </button>
         </section>
       </div>
+
+      <PrioritySimulation />
 
       {requests.length > 0 && (
         <section

@@ -338,6 +338,27 @@ export const STRINGS = {
     trackerDisclaimer:
       'Only your own application details are shown. Other students are never identified.',
   },
+  prioritySimulation: {
+    heading: 'Waiting list priority simulation',
+    subheading:
+      'Practice how a Wellbeing Adviser priority change affects the waiting order using fictional applications.',
+    modeLabel: 'Simulation mode · sample data only',
+    safetyNote:
+      'This is a local simulation. Changing priorities here never updates real student applications or the live waiting list.',
+    currentQueueLabel: 'Current simulated waiting list',
+    positionLabel: 'Position',
+    applicationLabel: 'Application ID · waiting duration',
+    priorityLabel: 'Priority',
+    priorityForLabel: 'Simulated priority for',
+    daysWaitingLabel: 'days waiting',
+    fifoNote:
+      'Order is Critical → High → Medium → Low. Equal priorities stay FIFO: the earlier application keeps its place.',
+    resetButton: 'Reset simulation',
+    beforeLabel: 'Before change',
+    afterLabel: 'After simulated change',
+    changeSummary:
+      '{applicationId} moved from position {fromPosition} ({oldPriority}) to position {toPosition} ({newPriority}).',
+  },
   checkin: {
     heading: 'Weekly check-in',
     subheading:
