@@ -313,7 +313,10 @@ async def analyze_student_text_with_groq(
     import httpx
 
     system_prompt = (
-        "Analyze a student support message using non-clinical language indicators only. "
+        "Analyze a student support intake using non-clinical language indicators only. "
+        "The input may contain an initial student message followed by clarification Q&A. "
+        "Distinguish the initial message from follow-up answers, preserve the student's own words, "
+        "treat skipped questions neutrally, and never invent context. "
         "Never diagnose, assign risk, infer crisis, or recommend actions. Local rules handle "
         "crisis screening, risk, and check-in trends. Use only evidence words found verbatim in "
         "the message. Return strict JSON with sentiment {label, evidence}, emotions "

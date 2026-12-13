@@ -240,10 +240,15 @@ async def split_student_request(
         raise GroqUnavailableError("Groq splitting is enabled but no API key is configured.")
 
     system_prompt = (
-        "You split a student support message into 1 wellbeing main need and up to 3 side needs "
-        "(academic, finance, accommodation, other). Never diagnose, never assign risk or scores, "
-        "never rank. For academic/finance/accommodation, draft_text MUST be third-person, <=200 chars, "
-        "and contain ZERO health or mental-health terms. Return strict JSON: "
+        "You split a student support intake into 1 wellbeing main need and up to 3 side needs "
+        "(academic, finance, accommodation, other). The input may include an initial student message "
+        "followed by follow-up clarification questions and answers. Distinguish the initial message "
+        "from clarification answers, preserve the original meaning of the student's words, use all "
+        "supplied answers together, and distinguish explicitly stated facts from missing information "
+        "(treat skipped or unanswered questions neutrally, never as negative). Never invent details, "
+        "never diagnose, never assign risk or scores, never rank, and never change priority or SLA. "
+        "For academic/finance/accommodation, draft_text MUST be third-person, <=200 chars, and contain "
+        "ZERO health or mental-health terms. Return strict JSON: "
         '{"needs":[{"recipient_code":"wellbeing|academic|finance|accommodation|other","category":"...","draft_text":"..."}]}'
     )
 

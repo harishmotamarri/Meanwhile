@@ -18,10 +18,29 @@ class ChatbotRequest(BaseModel):
     messages: list[ChatbotMessage] = Field(min_length=1, max_length=12)
 
 
+class ClarificationAnswerItem(BaseModel):
+    question_id: str = Field(min_length=1, max_length=32)
+    question: str = Field(min_length=1, max_length=240)
+    answer: str | None = Field(default=None, max_length=500)
+    skipped: bool = False
+
+
+class ClarificationStartInput(BaseModel):
+    raw_text: str = Field(min_length=20, max_length=2000)
+
+
+class ClarificationStepInput(BaseModel):
+    answers: list[ClarificationAnswerItem] = Field(default_factory=list, max_length=5)
+    finish_early: bool = False
+
+
 class CreateRequestInput(BaseModel):
     raw_text: str = Field(min_length=20, max_length=2000)
     availability_blocks: list[AvailabilitySlotInput] | None = Field(default=None, max_length=15)
     scheduling_note: str | None = Field(default=None, max_length=200)
+    clarification_session_id: str | None = Field(default=None, max_length=64)
+    clarification_answers: list[ClarificationAnswerItem] | None = Field(default=None, max_length=5)
+    client_submission_id: str | None = Field(default=None, max_length=64)
 
 
 class ShareApprovalDecision(BaseModel):
@@ -126,6 +145,23 @@ class AdviserCalendarUpdateInput(BaseModel):
     is_available_for_assignment: bool | None = None
     max_concurrent_tasks: int | None = Field(default=None, ge=1, le=50)
     available_blocks: list[AvailabilitySlotInput] | None = Field(default=None, max_length=15)
+
+
+class AdviserAiThresholdInput(BaseModel):
+    threshold: int = Field(ge=1, le=100)
+
+
+class StudentPathwayInput(BaseModel):
+    pathway: Literal["ai_support", "human_adviser"]
+
+
+class AiSupportStartInput(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+class AiSupportMessageInput(BaseModel):
+    content: str = Field(min_length=1, max_length=1500)
+    client_message_id: str | None = Field(default=None, max_length=64)
 
 
 class AdviserSupportItemInput(BaseModel):

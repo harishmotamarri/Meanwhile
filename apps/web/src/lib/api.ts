@@ -1,5 +1,6 @@
 import type {
   ActiveOffer,
+  AdviserAiSupportConfigResponse,
   AdviserAvailabilityOverview,
   AdviserQueueResponse,
   AdviserRefreshPrioritiesResponse,
@@ -8,12 +9,16 @@ import type {
   AdviserTaskPriority,
   AdviserTaskStatus,
   AdviserWorkloadsResponse,
+  AiSupportConversation,
   AuditLogEntry,
   AvailabilityResponse,
   BriefItem,
+  ClarificationAnswer,
+  ClarificationSessionResponse,
   IntelligenceResult,
   DemoStateResponse,
   NotificationItem,
+  PathwayRecommendation,
   RequestShare,
   StudentUser,
   SupportItem,
@@ -138,10 +143,37 @@ export const api = {
 
   getWaitlistMe: () => requestJson<WaitlistMeResponse>('/waitlist/me'),
 
+  startClarification: (rawText: string) =>
+    requestJson<ClarificationSessionResponse>('/intake/clarify/start', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text: rawText }),
+    }),
+
+  stepClarification: (
+    sessionId: string,
+    answers: ClarificationAnswer[],
+    finishEarly = false,
+  ) =>
+    requestJson<ClarificationSessionResponse>(
+      `/intake/clarify/${encodeURIComponent(sessionId)}/step`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answers, finish_early: finishEarly }),
+      },
+    ),
+
+  getClarificationSession: (sessionId: string) =>
+    requestJson<ClarificationSessionResponse>(
+      `/intake/clarify/${encodeURIComponent(sessionId)}`,
+    ),
+
   createRequest: (
     rawText: string,
     availabilityBlocks?: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>,
     schedulingNote?: string,
+    clarificationSessionId?: string,
+    clarificationAnswers?: ClarificationAnswer[],
+    clientSubmissionId?: string,
   ) =>
     requestJson<{
       safety_triggered: boolean;
@@ -150,13 +182,86 @@ export const api = {
       used_fallback?: boolean;
       intelligence?: IntelligenceResult;
       shares?: RequestShare[];
+      pathway_recommendation?: PathwayRecommendation;
+      available_slots?: ManagedSlot[];
     }>('/requests', {
       method: 'POST',
       body: JSON.stringify({
         raw_text: rawText,
         ...(availabilityBlocks ? { availability_blocks: availabilityBlocks } : {}),
         ...(schedulingNote?.trim() ? { scheduling_note: schedulingNote.trim() } : {}),
+        ...(clarificationSessionId ? { clarification_session_id: clarificationSessionId } : {}),
+        ...(clarificationAnswers ? { clarification_answers: clarificationAnswers } : {}),
+        ...(clientSubmissionId ? { client_submission_id: clientSubmissionId } : {}),
       }),
+    }),
+
+  selectRequestPathway: (requestId: string, pathway: 'ai_support' | 'human_adviser') =>
+    requestJson<{
+      request_id: string;
+      selected_pathway: 'ai_support' | 'human_adviser';
+      recommended_pathway: 'ai_support' | 'human_adviser';
+      threshold_used: number;
+      available_slots: ManagedSlot[];
+    }>(`/requests/${encodeURIComponent(requestId)}/pathway`, {
+      method: 'POST',
+      body: JSON.stringify({ pathway }),
+    }),
+
+  startAiSupportConversation: (requestId: string) =>
+    requestJson<AiSupportConversation>('/ai-support/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ request_id: requestId }),
+    }),
+
+  getAiSupportConversation: (conversationId: string) =>
+    requestJson<AiSupportConversation>(
+      `/ai-support/conversations/${encodeURIComponent(conversationId)}`,
+    ),
+
+  sendAiSupportMessage: (
+    conversationId: string,
+    content: string,
+    clientMessageId?: string,
+  ) =>
+    requestJson<{
+      safety_triggered: boolean;
+      urgent_helplines?: Array<{ name: string; number: string; hours: string; scope: string }>;
+      ai_unavailable?: boolean;
+      ai_error?: string | null;
+      conversation: AiSupportConversation;
+    }>(`/ai-support/conversations/${encodeURIComponent(conversationId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({
+        content,
+        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      }),
+    }),
+
+  endAiSupportConversation: (conversationId: string) =>
+    requestJson<AiSupportConversation>(
+      `/ai-support/conversations/${encodeURIComponent(conversationId)}/end`,
+      { method: 'POST' },
+    ),
+
+  escalateAiSupportToHuman: (conversationId: string) =>
+    requestJson<{
+      escalated: boolean;
+      request_id: string;
+      waitlist_status: string;
+      available_slots: ManagedSlot[];
+      conversation: AiSupportConversation;
+    }>(`/ai-support/conversations/${encodeURIComponent(conversationId)}/escalate`, {
+      method: 'POST',
+    }),
+
+  adviserAiSupportConfig: () =>
+    requestJson<AdviserAiSupportConfigResponse>('/adviser/ai-support/config'),
+
+  adviserUpdateAiThreshold: (threshold: number) =>
+    requestJson<AdviserAiSupportConfigResponse>('/adviser/ai-support/threshold', {
+      method: 'PUT',
+      body: JSON.stringify({ threshold }),
     }),
 
   approveRequest: (

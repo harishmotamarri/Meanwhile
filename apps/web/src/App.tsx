@@ -21,13 +21,16 @@ import { STRINGS } from './strings/en';
 import type {
   ActiveOffer,
   BriefItem,
+  ClarificationAnswer,
   IntelligenceResult,
   NotificationItem,
+  PathwayRecommendation,
   RequestShare,
   StudentUser,
   SupportItem,
   WaitlistMeResponse,
 } from './types';
+import type { ManagedSlot } from './lib/api';
 
 const BriefPage = lazy(() => import('./pages/BriefPage'));
 const AdviserWorkspacePage = lazy(() => import('./pages/AdviserWorkspacePage'));
@@ -73,6 +76,9 @@ export default function App() {
     requestId: string;
     shares: RequestShare[];
     intelligence?: IntelligenceResult;
+    pathwayRecommendation?: PathwayRecommendation;
+    availableSlots?: ManagedSlot[];
+    selectedPathway?: 'ai_support' | 'human_adviser' | null;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
@@ -264,10 +270,20 @@ export default function App() {
     rawText: string,
     availabilityBlocks?: AvailabilityCell[],
     schedulingNote?: string,
+    clarificationSessionId?: string,
+    clarificationAnswers?: ClarificationAnswer[],
+    clientSubmissionId?: string,
   ) => {
     setErrorMsg(null);
     try {
-      const res = await api.createRequest(rawText, availabilityBlocks, schedulingNote);
+      const res = await api.createRequest(
+        rawText,
+        availabilityBlocks,
+        schedulingNote,
+        clarificationSessionId,
+        clarificationAnswers,
+        clientSubmissionId,
+      );
       if (res.safety_triggered) {
         setUrgentIntelligence(res.intelligence ?? null);
         navigate('/urgent');
@@ -278,6 +294,9 @@ export default function App() {
         requestId: res.request_id,
         shares: res.shares ?? [],
         intelligence: res.intelligence,
+        pathwayRecommendation: res.pathway_recommendation,
+        availableSlots: res.available_slots ?? [],
+        selectedPathway: null,
       });
       setShowIntelligencePopup(Boolean(res.intelligence));
       await refreshStudentState();
@@ -461,6 +480,10 @@ export default function App() {
             isDemoScenario={user.mock_auth === true && user.student_ref === 'STU-AISHA'}
             initialAvailability={availability}
             onSubmitIntake={handleSubmitIntake}
+            onSafetyTriggered={(intel) => {
+              setUrgentIntelligence(intel ?? null);
+              navigate('/urgent');
+            }}
             errorMsg={errorMsg}
           />
         ) : route === '/consent' && draftRequest ? (
@@ -469,6 +492,23 @@ export default function App() {
             requestId={draftRequest.requestId}
             shares={draftRequest.shares}
             intelligence={draftRequest.intelligence}
+            pathwayRecommendation={draftRequest.pathwayRecommendation}
+            availableSlots={draftRequest.availableSlots}
+            selectedPathway={draftRequest.selectedPathway}
+            onSelectPathway={async (pathway) => {
+              const res = await api.selectRequestPathway(draftRequest.requestId, pathway);
+              setDraftRequest((curr) =>
+                curr
+                  ? {
+                      ...curr,
+                      selectedPathway: res.selected_pathway,
+                      availableSlots: res.available_slots,
+                    }
+                  : null,
+              );
+            }}
+            onSafetyTriggered={() => navigate('/urgent')}
+            onRefreshStudentState={refreshStudentState}
             showIntelligencePopup={showIntelligencePopup}
             onCloseIntelligencePopup={() => setShowIntelligencePopup(false)}
             onOpenIntelligencePopup={() => setShowIntelligencePopup(true)}

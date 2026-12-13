@@ -6,6 +6,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai_support import (
+    CLARIFICATION_QUESTION_MESSAGE,
+    DEFAULT_AI_SUPPORT_THRESHOLD,
+    POLITE_REFUSAL_MESSAGE,
+    evaluate_pathway_recommendation,
+    generate_ai_support_reply,
+    validate_topic_relevance,
+)
 from app.assignment import (
     AdviserCalendarProfile,
     auto_assign_prioritized_queue,
@@ -15,6 +23,11 @@ from app.assignment import (
 )
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
+from app.followup import (
+    MAX_FOLLOWUP_QUESTIONS,
+    build_complete_intake_context,
+    generate_followup_questions,
+)
 from app.intelligence import analyze_student_text, analyze_student_text_with_groq
 from app.prioritization import (
     StudentPriorityEvaluation,
@@ -79,6 +92,41 @@ class RequestRec:
     risk_basis: list[str] = field(default_factory=list)
     availability_shared: bool = False
     scheduling_note: str | None = None
+    clarification_data: dict[str, Any] | None = None
+    selected_pathway: str | None = None
+    recommended_pathway: str | None = None
+    pathway_threshold_used: int | None = None
+
+
+@dataclass
+class AiSupportConversationRec:
+    id: str
+    request_id: str
+    user_id: str
+    selected_pathway: str
+    threshold_used: int
+    status: str  # active | completed | escalated_human | escalated_safety
+    human_escalated: bool
+    messages: list[dict[str, Any]]
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass
+class ClarificationSessionRec:
+    id: str
+    user_id: str
+    initial_text: str
+    questions: list[dict[str, Any]]
+    answers: list[dict[str, Any]]
+    completion_status: (
+        str  # awaiting_clarification | ready_for_intake | completed | safety_triggered
+    )
+    reason: str
+    used_fallback: bool
+    final_request_id: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass
@@ -203,6 +251,8 @@ class MeanwhileStore:
         self.users: dict[str, UserRec] = {}
         self.users_by_ref: dict[str, UserRec] = {}
         self.requests: dict[str, RequestRec] = {}
+        self.clarification_sessions: dict[str, ClarificationSessionRec] = {}
+        self._submission_request_map: dict[tuple[str, str], dict[str, Any]] = {}
         self.shares: dict[str, ShareRec] = {}
         self.waitlist: dict[str, WaitlistEntryRec] = {}
         self.availability: dict[str, dict[tuple[int, str], bool]] = {}
@@ -216,6 +266,12 @@ class MeanwhileStore:
         self._priority_cache: dict[str, StudentPriorityEvaluation] = {}
         self.adviser_calendars: dict[str, AdviserCalendarProfile] = {}
         self._assignment_rr_index: int = 0
+        self.ai_support_threshold: int = DEFAULT_AI_SUPPORT_THRESHOLD
+        self.ai_support_threshold_updated_at: datetime | None = None
+        self.ai_support_threshold_updated_by: str | None = None
+        self.ai_support_threshold_history: list[dict[str, Any]] = []
+        self.ai_support_conversations: dict[str, AiSupportConversationRec] = {}
+        self._ai_message_dedup: dict[tuple[str, str], dict[str, Any]] = {}
 
         self.seed()
 
@@ -229,6 +285,8 @@ class MeanwhileStore:
             self.users.clear()
             self.users_by_ref.clear()
             self.requests.clear()
+            self.clarification_sessions.clear()
+            self._submission_request_map.clear()
             self.shares.clear()
             self.waitlist.clear()
             self.availability.clear()
@@ -242,6 +300,12 @@ class MeanwhileStore:
             self._priority_cache.clear()
             self.adviser_calendars.clear()
             self._assignment_rr_index = 0
+            self.ai_support_threshold = DEFAULT_AI_SUPPORT_THRESHOLD
+            self.ai_support_threshold_updated_at = base_now
+            self.ai_support_threshold_updated_by = "system:seed"
+            self.ai_support_threshold_history = []
+            self.ai_support_conversations.clear()
+            self._ai_message_dedup.clear()
 
             seeded_users = [
                 UserRec(
@@ -694,6 +758,192 @@ class MeanwhileStore:
             now=now,
         )
 
+    async def start_clarification(
+        self,
+        user_id: str,
+        raw_text: str,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        safety = evaluate_safety(raw_text)
+        if safety.triggered:
+            # Deterministic safety workflow runs immediately without waiting for clarification
+            return await self.create_request(user_id, raw_text)
+
+        gen_res, used_fallback = await generate_followup_questions(
+            initial_message=raw_text,
+            qa_history=[],
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        questions_payload = [q.model_dump() for q in gen_res.questions[:MAX_FOLLOWUP_QUESTIONS]]
+        with self._lock:
+            session_id = str(uuid.uuid4())
+            session = ClarificationSessionRec(
+                id=session_id,
+                user_id=user_id,
+                initial_text=raw_text.strip(),
+                questions=questions_payload,
+                answers=[],
+                completion_status=gen_res.completion_status,
+                reason=gen_res.reason,
+                used_fallback=used_fallback,
+                created_at=now,
+                updated_at=now,
+            )
+            self.clarification_sessions[session_id] = session
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="intake.clarification_started",
+                entity_type="clarification_session",
+                entity_id=session_id,
+                metadata={
+                    "needs_follow_up": gen_res.needs_follow_up,
+                    "question_count": len(questions_payload),
+                    "used_fallback": used_fallback,
+                },
+            )
+            return {
+                "safety_triggered": False,
+                "session_id": session_id,
+                "initial_text": session.initial_text,
+                "needs_follow_up": gen_res.needs_follow_up,
+                "reason": gen_res.reason,
+                "questions": questions_payload,
+                "answers": [],
+                "completion_status": gen_res.completion_status,
+                "used_fallback": used_fallback,
+                "max_questions": MAX_FOLLOWUP_QUESTIONS,
+            }
+
+    async def step_clarification(
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        answers: list[dict[str, Any]],
+        finish_early: bool = False,
+    ) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            session = self.clarification_sessions.get(session_id)
+            if not session:
+                raise KeyError("clarification_session_not_found")
+            if session.user_id != user_id:
+                raise PermissionError("clarification_forbidden")
+
+            # Deterministic safety check on any new/edited student answer BEFORE LLM processing
+            for item in answers:
+                ans_text = str(item.get("answer") or "").strip()
+                if ans_text and not item.get("skipped") and evaluate_safety(ans_text).triggered:
+                    session.completion_status = "safety_triggered"
+                    session.updated_at = now
+                    combined_for_safety = f"{session.initial_text}\n{ans_text}"
+                    return await self.create_request(user_id, combined_for_safety)
+
+            by_qid: dict[str, dict[str, Any]] = {
+                str(a["question_id"]): dict(a) for a in session.answers
+            }
+            for item in answers:
+                qid = str(item["question_id"])
+                skipped = bool(item.get("skipped", False))
+                ans_text = None if skipped else (str(item.get("answer") or "").strip() or None)
+                if not skipped and ans_text is None:
+                    skipped = True
+                by_qid[qid] = {
+                    "question_id": qid,
+                    "question": str(item.get("question", "")).strip(),
+                    "answer": ans_text,
+                    "skipped": skipped,
+                }
+            # Preserve question order
+            ordered_ids = [str(q["id"]) for q in session.questions]
+            ordered_answers: list[dict[str, Any]] = [
+                by_qid[qid] for qid in ordered_ids if qid in by_qid
+            ]
+            for qid, val in by_qid.items():
+                if qid not in ordered_ids:
+                    ordered_answers.append(val)
+            session.answers = ordered_answers[:MAX_FOLLOWUP_QUESTIONS]
+            session.updated_at = now
+            initial_text = session.initial_text
+            qa_snapshot = list(session.answers)
+            existing_q_count = len(session.questions)
+
+        if finish_early or len(qa_snapshot) >= MAX_FOLLOWUP_QUESTIONS:
+            with self._lock:
+                session.completion_status = "ready_for_intake"
+                session.reason = (
+                    "Student chose to proceed to review."
+                    if finish_early
+                    else "Maximum follow-up limit reached."
+                )
+                return self.get_clarification_session(user_id, session_id)
+
+        # Check if all currently generated questions have been answered/skipped
+        answered_ids = {str(a["question_id"]) for a in qa_snapshot}
+        pending_questions = [q for q in session.questions if str(q["id"]) not in answered_ids]
+        if pending_questions:
+            with self._lock:
+                session.completion_status = "awaiting_clarification"
+                return self.get_clarification_session(user_id, session_id)
+
+        # Ask LLM if any further clarification is needed (within max 5 total)
+        if existing_q_count >= MAX_FOLLOWUP_QUESTIONS:
+            with self._lock:
+                session.completion_status = "ready_for_intake"
+                return self.get_clarification_session(user_id, session_id)
+
+        gen_res, used_fallback = await generate_followup_questions(
+            initial_message=initial_text,
+            qa_history=qa_snapshot,
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        with self._lock:
+            existing_norms = {str(q["question"]).strip().lower() for q in session.questions}
+            new_questions = [
+                q.model_dump()
+                for q in gen_res.questions
+                if q.question.strip().lower() not in existing_norms
+            ]
+            remaining = max(0, MAX_FOLLOWUP_QUESTIONS - len(session.questions))
+            to_add = new_questions[:remaining]
+            if to_add:
+                session.questions.extend(to_add)
+                session.completion_status = "awaiting_clarification"
+            else:
+                session.completion_status = "ready_for_intake"
+            session.reason = gen_res.reason
+            session.used_fallback = session.used_fallback or used_fallback
+            session.updated_at = now
+            return self.get_clarification_session(user_id, session_id)
+
+    def get_clarification_session(self, user_id: str, session_id: str) -> dict[str, Any]:
+        with self._lock:
+            session = self.clarification_sessions.get(session_id)
+            if not session:
+                raise KeyError("clarification_session_not_found")
+            if session.user_id != user_id:
+                raise PermissionError("clarification_forbidden")
+            return {
+                "safety_triggered": False,
+                "session_id": session.id,
+                "initial_text": session.initial_text,
+                "needs_follow_up": session.completion_status == "awaiting_clarification",
+                "reason": session.reason,
+                "questions": session.questions,
+                "answers": session.answers,
+                "completion_status": session.completion_status,
+                "used_fallback": session.used_fallback,
+                "final_request_id": session.final_request_id,
+                "max_questions": MAX_FOLLOWUP_QUESTIONS,
+            }
+
     async def create_request(
         self,
         user_id: str,
@@ -701,16 +951,73 @@ class MeanwhileStore:
         *,
         availability_blocks: list[dict[str, Any]] | None = None,
         scheduling_note: str | None = None,
+        clarification_session_id: str | None = None,
+        clarification_answers: list[dict[str, Any]] | None = None,
+        client_submission_id: str | None = None,
     ) -> dict[str, Any]:
         now = self.clock.now()
+        with self._lock:
+            if (
+                client_submission_id
+                and (user_id, client_submission_id) in self._submission_request_map
+            ):
+                return self._submission_request_map[(user_id, client_submission_id)]
+            qa_history: list[dict[str, Any]] = []
+            session: ClarificationSessionRec | None = None
+            if clarification_session_id:
+                session = self.clarification_sessions.get(clarification_session_id)
+                if session and session.user_id != user_id:
+                    raise PermissionError("clarification_forbidden")
+                if (
+                    session
+                    and session.final_request_id
+                    and session.final_request_id in self.requests
+                ):
+                    existing_req = self.requests[session.final_request_id]
+                    return {
+                        "safety_triggered": existing_req.safety_flagged,
+                        "request_id": existing_req.id,
+                        "status": existing_req.status,
+                        "shares": [
+                            self._serialize_share(self.shares[sid])
+                            for sid in existing_req.share_ids
+                            if sid in self.shares
+                        ],
+                    }
+                if session:
+                    qa_history = list(session.answers)
+            if clarification_answers is not None:
+                qa_history = [
+                    {
+                        "question_id": str(a["question_id"]),
+                        "question": str(a.get("question", "")).strip(),
+                        "answer": (
+                            None
+                            if a.get("skipped")
+                            else (str(a.get("answer") or "").strip() or None)
+                        ),
+                        "skipped": bool(a.get("skipped", False))
+                        or not bool(str(a.get("answer") or "").strip()),
+                    }
+                    for a in clarification_answers[:MAX_FOLLOWUP_QUESTIONS]
+                ]
+
+        complete_context = build_complete_intake_context(raw_text, qa_history)
         safety = evaluate_safety(raw_text)
+        if not safety.triggered:
+            for item in qa_history:
+                ans = str(item.get("answer") or "").strip()
+                if ans and not item.get("skipped") and evaluate_safety(ans).triggered:
+                    safety = evaluate_safety(ans)
+                    break
+
         with self._lock:
             user_checkins = [c for c in self.checkins if c.user_id == user_id]
         if safety.triggered:
-            intelligence = analyze_student_text(raw_text, user_checkins)
+            intelligence = analyze_student_text(complete_context, user_checkins)
         else:
             intelligence = await analyze_student_text_with_groq(
-                raw_text,
+                complete_context,
                 user_checkins,
                 groq_mode=self.groq_mode,
                 groq_api_key=self.groq_api_key,
@@ -758,14 +1065,14 @@ class MeanwhileStore:
 
         try:
             split_out: SplitOutput = await split_student_request(
-                raw_text,
+                complete_context,
                 groq_mode=self.groq_mode,
                 groq_api_key=self.groq_api_key,
                 groq_model=self.groq_model,
                 timeout_seconds=self.groq_timeout_seconds,
             )
         except Exception:
-            split_out = rule_based_split(raw_text)
+            split_out = rule_based_split(complete_context)
 
         with self._lock:
             req_id = str(uuid.uuid4())
@@ -814,6 +1121,24 @@ class MeanwhileStore:
                 share_ids.append(share_id)
                 shares_payload.append(self._serialize_share(share))
 
+            clarification_summary = (
+                {
+                    "initial_message": raw_text.strip(),
+                    "qa": qa_history,
+                    "skipped_count": sum(1 for item in qa_history if item.get("skipped")),
+                    "primary_need": next(
+                        (n.category for n in split_out.needs if n.recipient_code == "wellbeing"),
+                        "Wellbeing support",
+                    ),
+                    "side_needs": [
+                        {"recipient_code": n.recipient_code, "category": n.category}
+                        for n in split_out.needs
+                        if n.recipient_code != "wellbeing"
+                    ],
+                }
+                if qa_history
+                else None
+            )
             self.requests[req_id] = RequestRec(
                 id=req_id,
                 user_id=user_id,
@@ -828,10 +1153,21 @@ class MeanwhileStore:
                 risk_basis=risk["basis"],
                 availability_shared=has_selected_availability or bool(clean_note),
                 scheduling_note=clean_note or self.scheduling_notes.get(user_id),
+                clarification_data=clarification_summary,
             )
+            if session is not None:
+                session.completion_status = "completed"
+                session.final_request_id = req_id
+                session.updated_at = now
             eval_rec = self._recalculate_student_priority(user_id, now=now)
             if eval_rec is not None:
                 intelligence["priorityScore"] = eval_rec.score
+            pathway_rec = evaluate_pathway_recommendation(
+                eval_rec.score if eval_rec else None,
+                self.ai_support_threshold,
+            )
+            self.requests[req_id].recommended_pathway = pathway_rec["recommended_pathway"]
+            self.requests[req_id].pathway_threshold_used = pathway_rec["threshold_used"]
             self.audit.append(
                 occurred_at=now,
                 actor_ref=self.users[user_id].student_ref,
@@ -840,14 +1176,19 @@ class MeanwhileStore:
                 entity_id=req_id,
                 metadata={"share_count": len(share_ids), "used_fallback": split_out.used_fallback},
             )
-            return {
+            result_payload = {
                 "safety_triggered": False,
                 "request_id": req_id,
                 "status": "pending_consent",
                 "used_fallback": split_out.used_fallback,
                 "intelligence": intelligence,
                 "shares": shares_payload,
+                "pathway_recommendation": pathway_rec,
+                "available_slots": self.get_available_slots_for_student(user_id),
             }
+            if client_submission_id:
+                self._submission_request_map[(user_id, client_submission_id)] = result_payload
+            return result_payload
 
     async def apply_approval(
         self, user_id: str, request_id: str, decisions: list[dict[str, Any]]
@@ -2118,6 +2459,11 @@ class MeanwhileStore:
                 },
                 "approved_shares": visible_shares,
                 "tasks": linked_tasks,
+                "clarification": (
+                    req.clarification_data
+                    if approved_wellbeing_share and not req.safety_flagged
+                    else None
+                ),
             }
 
     async def approve_waitlist_by_adviser(
@@ -2612,6 +2958,491 @@ class MeanwhileStore:
             return {
                 **result,
                 "task": task,
+            }
+
+    def get_available_slots_for_student(self, user_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            grid = self.availability.get(user_id, {})
+            open_slots = [
+                s
+                for s in sorted(self.slots.values(), key=lambda x: x.starts_at)
+                if s.status in ("open", "released")
+            ]
+            matching = [s for s in open_slots if grid.get((s.day_of_week, s.block_code), False)]
+            ordered = matching if matching else open_slots
+            return [self._serialize_slot(s) for s in ordered[:8]]
+
+    def get_ai_support_config_and_overview(self) -> dict[str, Any]:
+        with self._lock:
+            convs = list(self.ai_support_conversations.values())
+            active = [c for c in convs if c.status == "active"]
+            completed = [c for c in convs if c.status == "completed"]
+            escalated = [c for c in convs if c.human_escalated]
+            sessions_summary: list[dict[str, Any]] = []
+            for c in sorted(convs, key=lambda x: x.updated_at, reverse=True)[:20]:
+                user = self.users.get(c.user_id)
+                req = self.requests.get(c.request_id)
+                shares = (
+                    [self.shares[sid] for sid in req.share_ids if sid in self.shares] if req else []
+                )
+                wb_approved = any(
+                    s.recipient_code == "wellbeing"
+                    and s.status in ("approved", "sent", "clarification_requested")
+                    for s in shares
+                )
+                sessions_summary.append(
+                    {
+                        "conversation_id": c.id,
+                        "request_id": c.request_id,
+                        "student_ref": user.student_ref if user else "",
+                        "display_name": user.display_name if user else "",
+                        "status": c.status,
+                        "human_escalated": c.human_escalated,
+                        "message_count": len(c.messages),
+                        "threshold_used": c.threshold_used,
+                        "wellbeing_consented": wb_approved,
+                        "updated_at": c.updated_at.isoformat(),
+                    }
+                )
+            return {
+                "threshold": self.ai_support_threshold,
+                "min_threshold": 1,
+                "max_threshold": 100,
+                "updated_at": (
+                    self.ai_support_threshold_updated_at.isoformat()
+                    if self.ai_support_threshold_updated_at
+                    else None
+                ),
+                "updated_by": self.ai_support_threshold_updated_by,
+                "history": list(reversed(self.ai_support_threshold_history[-10:])),
+                "overview": {
+                    "students_using_ai": len({c.user_id for c in active}),
+                    "active_conversations": len(active),
+                    "completed_conversations": len(completed),
+                    "human_escalations": len(escalated),
+                    "sessions_requiring_followup": sum(
+                        1 for c in escalated if c.status in ("escalated_human", "escalated_safety")
+                    ),
+                },
+                "sessions": sessions_summary,
+            }
+
+    def update_ai_support_threshold(self, threshold: int, *, actor_ref: str) -> dict[str, Any]:
+        if (
+            not isinstance(threshold, int)
+            or isinstance(threshold, bool)
+            or threshold < 1
+            or threshold > 100
+        ):
+            raise ValueError("invalid_threshold_range")
+        now = self.clock.now()
+        with self._lock:
+            previous = self.ai_support_threshold
+            self.ai_support_threshold = threshold
+            self.ai_support_threshold_updated_at = now
+            self.ai_support_threshold_updated_by = actor_ref
+            self.ai_support_threshold_history.append(
+                {
+                    "previous_threshold": previous,
+                    "new_threshold": threshold,
+                    "updated_by": actor_ref,
+                    "updated_at": now.isoformat(),
+                }
+            )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.ai_threshold_updated",
+                entity_type="ai_support_settings",
+                entity_id="threshold",
+                metadata={"previous_threshold": previous, "new_threshold": threshold},
+            )
+            return self.get_ai_support_config_and_overview()
+
+    def select_request_pathway(self, user_id: str, request_id: str, pathway: str) -> dict[str, Any]:
+        if pathway not in ("ai_support", "human_adviser"):
+            raise ValueError("invalid_pathway")
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            if req.user_id != user_id:
+                raise PermissionError("request_forbidden")
+            req.selected_pathway = pathway
+            if req.pathway_threshold_used is None:
+                req.pathway_threshold_used = self.ai_support_threshold
+            req.updated_at = now
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="request.pathway_selected",
+                entity_type="request",
+                entity_id=request_id,
+                metadata={
+                    "selected_pathway": pathway,
+                    "recommended_pathway": req.recommended_pathway,
+                    "threshold_used": req.pathway_threshold_used,
+                },
+            )
+            return {
+                "request_id": req.id,
+                "selected_pathway": req.selected_pathway,
+                "recommended_pathway": req.recommended_pathway,
+                "threshold_used": req.pathway_threshold_used,
+                "available_slots": self.get_available_slots_for_student(user_id),
+            }
+
+    def _serialize_ai_conversation(self, conv: AiSupportConversationRec) -> dict[str, Any]:
+        return {
+            "conversation_id": conv.id,
+            "request_id": conv.request_id,
+            "selected_pathway": conv.selected_pathway,
+            "threshold_used": conv.threshold_used,
+            "status": conv.status,
+            "human_escalated": conv.human_escalated,
+            "messages": list(conv.messages),
+            "created_at": conv.created_at.isoformat(),
+            "updated_at": conv.updated_at.isoformat(),
+        }
+
+    async def start_ai_support_conversation(self, user_id: str, request_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            req = self.requests.get(request_id)
+            if not req:
+                raise KeyError("request_not_found")
+            if req.user_id != user_id:
+                raise PermissionError("request_forbidden")
+            if req.safety_flagged:
+                raise ValueError("safety_flagged_human_required")
+
+            existing = next(
+                (
+                    c
+                    for c in self.ai_support_conversations.values()
+                    if c.request_id == request_id and c.user_id == user_id
+                ),
+                None,
+            )
+            if existing:
+                return self._serialize_ai_conversation(existing)
+
+            req.selected_pathway = "ai_support"
+            threshold_used = req.pathway_threshold_used or self.ai_support_threshold
+            req.pathway_threshold_used = threshold_used
+
+            clar = req.clarification_data or {}
+            qa_history = clar.get("qa", [])
+            primary_need = clar.get("primary_need") or "Wellbeing support"
+            side_needs = [
+                n.get("recipient_code", "")
+                for n in clar.get("side_needs", [])
+                if n.get("recipient_code")
+            ]
+            conv_id = str(uuid.uuid4())
+            initial_message = req.raw_text
+
+        try:
+            greeting, used_fallback = await generate_ai_support_reply(
+                initial_message=initial_message,
+                qa_history=qa_history,
+                primary_need=primary_need,
+                side_needs=side_needs,
+                selected_pathway="ai_support",
+                chat_history=[],
+                groq_mode=self.groq_mode,
+                groq_api_key=self.groq_api_key,
+                groq_model=self.groq_model,
+                timeout_seconds=self.groq_timeout_seconds,
+            )
+        except Exception:
+            greeting = (
+                "Thank you for sharing your request. I am here to help you break this down into "
+                "manageable steps. Remember, I provide general guidance only and you can request a "
+                "human adviser at any time."
+            )
+            used_fallback = True
+
+        with self._lock:
+            conv = AiSupportConversationRec(
+                id=conv_id,
+                request_id=request_id,
+                user_id=user_id,
+                selected_pathway="ai_support",
+                threshold_used=threshold_used,
+                status="active",
+                human_escalated=False,
+                messages=[
+                    {
+                        "id": str(uuid.uuid4()),
+                        "role": "assistant",
+                        "content": greeting,
+                        "created_at": now.isoformat(),
+                        "used_fallback": used_fallback,
+                    }
+                ],
+                created_at=now,
+                updated_at=now,
+            )
+            self.ai_support_conversations[conv_id] = conv
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="ai_support.conversation_started",
+                entity_type="ai_support_conversation",
+                entity_id=conv_id,
+                metadata={"request_id": request_id, "threshold_used": threshold_used},
+            )
+            return self._serialize_ai_conversation(conv)
+
+    def get_ai_support_conversation(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+        with self._lock:
+            conv = self.ai_support_conversations.get(conversation_id)
+            if not conv:
+                raise KeyError("conversation_not_found")
+            if conv.user_id != user_id:
+                raise PermissionError("conversation_forbidden")
+            return self._serialize_ai_conversation(conv)
+
+    def get_ai_support_conversation_for_adviser(self, conversation_id: str) -> dict[str, Any]:
+        with self._lock:
+            conv = self.ai_support_conversations.get(conversation_id)
+            if not conv:
+                raise KeyError("conversation_not_found")
+            req = self.requests.get(conv.request_id)
+            shares = (
+                [self.shares[sid] for sid in req.share_ids if sid in self.shares] if req else []
+            )
+            wb_approved = any(
+                s.recipient_code == "wellbeing"
+                and s.status in ("approved", "sent", "clarification_requested")
+                for s in shares
+            )
+            if not wb_approved:
+                raise PermissionError("wellbeing_consent_required")
+            return self._serialize_ai_conversation(conv)
+
+    async def send_ai_support_message(
+        self,
+        user_id: str,
+        conversation_id: str,
+        content: str,
+        client_message_id: str | None = None,
+    ) -> dict[str, Any]:
+        trimmed = content.strip()
+        if not trimmed:
+            raise ValueError("empty_message")
+        now = self.clock.now()
+        with self._lock:
+            if client_message_id and (conversation_id, client_message_id) in self._ai_message_dedup:
+                return self._ai_message_dedup[(conversation_id, client_message_id)]
+
+            conv = self.ai_support_conversations.get(conversation_id)
+            if not conv:
+                raise KeyError("conversation_not_found")
+            if conv.user_id != user_id:
+                raise PermissionError("conversation_forbidden")
+            if conv.status != "active":
+                raise ValueError("conversation_not_active")
+
+            # Deterministic safety check BEFORE any LLM call
+            if evaluate_safety(trimmed).triggered:
+                conv.status = "escalated_safety"
+                conv.human_escalated = True
+                conv.updated_at = now
+                req = self.requests.get(conv.request_id)
+                if req:
+                    req.safety_flagged = True
+                    req.status = "urgent_triggered"
+                    req.updated_at = now
+                await self._trigger_critical_safety_alert(
+                    user_id=user_id,
+                    source="ai_support_chat",
+                    entity_id=conv.request_id,
+                    now=now,
+                )
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=self.users[user_id].student_ref,
+                    action="safety.triggered",
+                    entity_type="ai_support_conversation",
+                    entity_id=conversation_id,
+                    metadata={"source": "ai_support_chat", "p1_alert_created": True},
+                )
+                return {
+                    "safety_triggered": True,
+                    "urgent_helplines": URGENT_HELPLINES,
+                    "conversation": self._serialize_ai_conversation(conv),
+                }
+
+            student_msg = {
+                "id": str(uuid.uuid4()),
+                "role": "student",
+                "content": trimmed,
+                "created_at": now.isoformat(),
+            }
+            conv.messages.append(student_msg)
+            conv.updated_at = now
+
+            req = self.requests.get(conv.request_id)
+            clar = (req.clarification_data or {}) if req else {}
+            qa_history = clar.get("qa", [])
+            primary_need = clar.get("primary_need") or "Wellbeing support"
+            side_needs = [
+                n.get("recipient_code", "")
+                for n in clar.get("side_needs", [])
+                if n.get("recipient_code")
+            ]
+            initial_message = req.raw_text if req else ""
+            history_snapshot = list(conv.messages)
+
+        ai_error: str | None = None
+        topic_outcome = await validate_topic_relevance(
+            message=trimmed,
+            initial_message=initial_message,
+            qa_history=qa_history,
+            primary_need=primary_need,
+            side_needs=side_needs,
+            chat_history=history_snapshot[:-1],
+            groq_mode=self.groq_mode,
+            groq_api_key=self.groq_api_key,
+            groq_model=self.groq_model,
+            timeout_seconds=self.groq_timeout_seconds,
+        )
+        if topic_outcome == "blocked":
+            reply_text = POLITE_REFUSAL_MESSAGE
+            used_fallback = False
+        elif topic_outcome == "clarification_required":
+            reply_text = CLARIFICATION_QUESTION_MESSAGE
+            used_fallback = False
+        else:
+            try:
+                reply_text, used_fallback = await generate_ai_support_reply(
+                    initial_message=initial_message,
+                    qa_history=qa_history,
+                    primary_need=primary_need,
+                    side_needs=side_needs,
+                    selected_pathway=conv.selected_pathway,
+                    chat_history=history_snapshot,
+                    groq_mode=self.groq_mode,
+                    groq_api_key=self.groq_api_key,
+                    groq_model=self.groq_model,
+                    timeout_seconds=self.groq_timeout_seconds,
+                )
+            except Exception as exc:
+                ai_error = str(exc)
+                reply_text = (
+                    "I could not reach the AI service right now, so your human support options remain "
+                    "immediately available. Click 'Request Human Support' to view adviser slots or join "
+                    "the waiting list."
+                )
+                used_fallback = True
+
+        with self._lock:
+            assistant_msg = {
+                "id": str(uuid.uuid4()),
+                "role": "assistant",
+                "content": reply_text,
+                "created_at": now.isoformat(),
+                "used_fallback": used_fallback,
+            }
+            conv.messages.append(assistant_msg)
+            conv.updated_at = now
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="ai_support.message_sent",
+                entity_type="ai_support_conversation",
+                entity_id=conversation_id,
+                metadata={"message_count": len(conv.messages), "used_fallback": used_fallback},
+            )
+            payload = {
+                "safety_triggered": False,
+                "ai_unavailable": ai_error is not None,
+                "ai_error": ai_error,
+                "conversation": self._serialize_ai_conversation(conv),
+            }
+            if client_message_id:
+                self._ai_message_dedup[(conversation_id, client_message_id)] = payload
+            return payload
+
+    def end_ai_support_conversation(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            conv = self.ai_support_conversations.get(conversation_id)
+            if not conv:
+                raise KeyError("conversation_not_found")
+            if conv.user_id != user_id:
+                raise PermissionError("conversation_forbidden")
+            if conv.status == "active":
+                conv.status = "completed"
+                conv.updated_at = now
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=self.users[user_id].student_ref,
+                action="ai_support.conversation_ended",
+                entity_type="ai_support_conversation",
+                entity_id=conversation_id,
+                metadata={"status": conv.status},
+            )
+            return self._serialize_ai_conversation(conv)
+
+    def escalate_ai_support_to_human(self, user_id: str, conversation_id: str) -> dict[str, Any]:
+        now = self.clock.now()
+        with self._lock:
+            conv = self.ai_support_conversations.get(conversation_id)
+            if not conv:
+                raise KeyError("conversation_not_found")
+            if conv.user_id != user_id:
+                raise PermissionError("conversation_forbidden")
+
+            conv.status = "escalated_human"
+            conv.human_escalated = True
+            conv.updated_at = now
+
+            req = self.requests.get(conv.request_id)
+            if req:
+                req.selected_pathway = "human_adviser"
+                req.updated_at = now
+
+            wl = self.waitlist.get(user_id)
+            if not wl:
+                wl = WaitlistEntryRec(
+                    id=str(uuid.uuid4()),
+                    user_id=user_id,
+                    joined_at=now,
+                    status="awaiting_approval",
+                    adviser_priority=(
+                        "high" if req and req.risk_priority == "high" else "standard"
+                    ),
+                )
+                self.waitlist[user_id] = wl
+
+            student_ref = self.users[user_id].student_ref
+            for u in self.users.values():
+                if u.role == "adviser":
+                    self._add_notification(
+                        u.id,
+                        "ai_human_escalation",
+                        f"Human support requested · {student_ref}",
+                        f"{student_ref} switched from AI guidance to human adviser support.",
+                    )
+
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=student_ref,
+                action="ai_support.escalated_to_human",
+                entity_type="ai_support_conversation",
+                entity_id=conversation_id,
+                metadata={"request_id": conv.request_id, "waitlist_status": wl.status},
+            )
+            return {
+                "escalated": True,
+                "request_id": conv.request_id,
+                "waitlist_status": wl.status,
+                "available_slots": self.get_available_slots_for_student(user_id),
+                "conversation": self._serialize_ai_conversation(conv),
             }
 
     def list_slots(self) -> list[dict[str, Any]]:

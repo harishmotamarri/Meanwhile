@@ -622,6 +622,41 @@ export function AdviserWorkQueueTab({
                       </span>
                     </p>
 
+                    {requestDetail.clarification && (
+                      <div className="space-y-2.5 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#132620]">
+                            Student-stated intake &amp; clarification context
+                          </span>
+                          <span className="text-[11px] text-[#52655e]">
+                            Primary: {requestDetail.clarification.primary_need}
+                            {requestDetail.clarification.side_needs.length > 0
+                              ? ` · Side: ${requestDetail.clarification.side_needs.map((n) => n.recipient_code).join(', ')}`
+                              : ''}
+                          </span>
+                        </div>
+                        <p className="rounded-md border border-[#e1e6e3] bg-white px-3 py-2 text-[#132620]">
+                          <span className="font-semibold text-[#52655e]">Original message: </span>
+                          {requestDetail.clarification.initial_message}
+                        </p>
+                        {requestDetail.clarification.qa.length > 0 && (
+                          <ul className="space-y-1.5">
+                            {requestDetail.clarification.qa.map((item) => (
+                              <li
+                                key={item.question_id}
+                                className="rounded-md border border-[#e1e6e3] bg-white px-3 py-2"
+                              >
+                                <p className="font-semibold text-[#132620]">{item.question}</p>
+                                <p className="mt-0.5 text-[#52655e]">
+                                  {item.skipped || !item.answer ? 'Skipped by student' : item.answer}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
                     {requestDetail.availability && (
                       <div className="space-y-2.5 rounded-lg border border-[#d8e5df] bg-[#f6faf8] p-3.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
