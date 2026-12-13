@@ -31,8 +31,8 @@ describe('WellbeingChatbot', () => {
     vi.clearAllMocks();
   });
 
-  const renderChat = () => {
-    act(() => root.render(<WellbeingChatbot onNavigate={vi.fn()} />));
+  const renderChat = (variant: 'student' | 'adviser' = 'student') => {
+    act(() => root.render(<WellbeingChatbot variant={variant} onNavigate={vi.fn()} />));
   };
 
   const clickButton = (text: string) => {
@@ -104,5 +104,28 @@ describe('WellbeingChatbot', () => {
     );
     expect(container.textContent).not.toContain('I want to kill myself.');
     expect(container.textContent).toContain('Open Urgent Help');
+  });
+
+  it('opens the adviser assist chat with the same talk-to-me launcher', async () => {
+    vi.mocked(api.chatbotReply).mockResolvedValue({
+      reply: 'Review the waitlist request yourself. People decide every change.',
+      safety_triggered: false,
+      source: 'groq',
+    });
+
+    renderChat('adviser');
+    clickButton('Any doubts on how to assist students? Talk to me');
+    enterMessage('How do I approve someone onto the waiting list?');
+    await act(async () => {
+      const form = container.querySelector('form');
+      if (!form) throw new Error('Chat form not found');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain(
+      'Review the waitlist request yourself. People decide every change.',
+    );
+    expect(container.textContent).not.toContain('Not feeling good? Talk to me');
   });
 });

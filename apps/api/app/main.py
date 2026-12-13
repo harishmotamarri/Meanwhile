@@ -187,46 +187,83 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail="last_message_must_be_user")
 
         user_messages = [message.content for message in body.messages if message.role == "user"]
+        role = claims.get("role") if claims else None
+        is_staff_chat = role in {"adviser", "duty_lead"}
+        is_student_chat = role == "student" and not bool(claims and claims.get("is_minor"))
+
         if any(evaluate_safety(message).triggered for message in user_messages):
-            return {
-                "reply": (
+            if is_staff_chat:
+                safety_reply = (
+                    "If a student is in immediate danger, they should call 112 now. "
+                    "They can also call Tele-MANAS at 14416 or 1800-891-4416. Use Urgent Help, "
+                    "acknowledge any critical task, and do not diagnose. I'm not an emergency service."
+                )
+            else:
+                safety_reply = (
                     "I'm glad you reached out. If you are in immediate danger, call 112 now. "
                     "You can also call Tele-MANAS at 14416 or 1800-891-4416. If you can, "
                     "contact someone you trust and stay with them. I'm not an emergency service."
-                ),
+                )
+            return {
+                "reply": safety_reply,
                 "safety_triggered": True,
                 "helplines": URGENT_HELPLINES,
             }
 
-        if (
-            not claims
-            or claims.get("role") != "student"
-            or claims.get("is_minor")
-            or not cfg.groq_chatbot_key
-        ):
-            return {
-                "reply": (
+        if not cfg.groq_chatbot_key or not (is_student_chat or is_staff_chat):
+            if is_staff_chat:
+                local_reply = (
+                    "I can still walk through how to assist a student. Review the work queue, "
+                    "approve waitlist requests yourself, and use Urgent Help if someone is in "
+                    "immediate danger. You decide every change."
+                )
+            else:
+                local_reply = (
                     "I'm here with you. What feels most important right now? If you would "
                     "rather speak with a person, you can visit Support or Urgent Help."
-                ),
+                )
+            return {
+                "reply": local_reply,
                 "safety_triggered": False,
                 "source": "local",
             }
 
+        if is_staff_chat:
+            system_content = (
+                "You are a calm coach for university wellbeing advisers who have doubts about "
+                "how to assist students waiting for counselling. Talk in the same kind, plain "
+                "way a colleague would. Explain practical next steps in Meanwhile: waitlist "
+                "review, weekly check-ins, offering approved resources, slot matching, and "
+                "follow-up tasks. People decide every change to priority, list membership and "
+                "slot choice. Never diagnose, never tell the adviser to remove a student, never "
+                "reorder by AI, and never invent student details. A missed check-in is not a "
+                "worse check-in. Keep replies brief. For immediate danger, direct them to 112, "
+                "Tele-MANAS 14416, and the app's Urgent Help page."
+            )
+            groq_fail_reply = (
+                "I can't connect to the chat service right now. You can still use the work queue "
+                "and Urgent Help. Ask again in a moment if you have doubts about how to assist "
+                "a student."
+            )
+        else:
+            system_content = (
+                "You are a kind, calm support companion for university students who may be "
+                "having a hard time. Listen without judgement, acknowledge feelings, and "
+                "offer one small, practical next step or a gentle open question. Keep replies "
+                "brief and plain. You are not a therapist or emergency service: do not "
+                "diagnose, prescribe, promise confidentiality, or replace human support. "
+                "Encourage reaching out to a trusted person or campus support when helpful. "
+                "For immediate danger, clearly direct the student to call 112 in India or "
+                "use the app's Urgent Help page."
+            )
+            groq_fail_reply = (
+                "I can't connect to the chat service right now, but I'm still here with you. "
+                "What feels most important right now? If you need a person, the Support and "
+                "Urgent Help pages are available."
+            )
+
         messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a kind, calm support companion for university students who may be "
-                    "having a hard time. Listen without judgement, acknowledge feelings, and "
-                    "offer one small, practical next step or a gentle open question. Keep replies "
-                    "brief and plain. You are not a therapist or emergency service: do not "
-                    "diagnose, prescribe, promise confidentiality, or replace human support. "
-                    "Encourage reaching out to a trusted person or campus support when helpful. "
-                    "For immediate danger, clearly direct the student to call 112 in India or "
-                    "use the app's Urgent Help page."
-                ),
-            },
+            {"role": "system", "content": system_content},
             *[message.model_dump() for message in body.messages],
         ]
         try:
@@ -247,11 +284,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise ValueError("empty_chatbot_response")
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
             return {
-                "reply": (
-                    "I can't connect to the chat service right now, but I'm still here with you. "
-                    "What feels most important right now? If you need a person, the Support and "
-                    "Urgent Help pages are available."
-                ),
+                "reply": groq_fail_reply,
                 "safety_triggered": False,
                 "source": "local",
             }

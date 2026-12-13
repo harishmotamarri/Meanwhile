@@ -27,8 +27,6 @@ interface AdviserWorkQueueTabProps {
   loading: boolean;
   activeFilter: QueueTab;
   onChangeFilter: (tab: QueueTab) => void;
-  queueScope: 'all' | 'mine';
-  onChangeScope: (scope: 'all' | 'mine') => void;
   searchQuery: string;
   onChangeSearch: (q: string) => void;
   visibleTasks: AdviserTask[];
@@ -87,8 +85,6 @@ export function AdviserWorkQueueTab({
   loading,
   activeFilter,
   onChangeFilter,
-  queueScope,
-  onChangeScope,
   searchQuery,
   onChangeSearch,
   visibleTasks,
@@ -188,46 +184,6 @@ export function AdviserWorkQueueTab({
       aria-labelledby="adviser-tab-queue"
       className="space-y-6"
     >
-      {/* Automatic Assignment Bar */}
-      {workloads && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-4 py-3">
-          <div className="text-xs text-[#52655e]">
-            <span className="font-semibold text-[#132620]">Unassigned open tasks:</span>{' '}
-            <span className="font-mono-num font-semibold text-[#132620]">
-              {workloads.unassigned_open_tasks}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy || workloads.unassigned_open_tasks === 0}
-              onClick={() =>
-                void runAdviserAction(
-                  () => api.adviserAutoAssign('least_loaded'),
-                  'Unassigned tasks assigned by least-loaded duty balance.',
-                )
-              }
-              className="min-h-[34px] rounded-md bg-[#1a6354] px-3 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-50"
-            >
-              Auto-assign (Least-loaded)
-            </button>
-            <button
-              type="button"
-              disabled={busy || workloads.unassigned_open_tasks === 0}
-              onClick={() =>
-                void runAdviserAction(
-                  () => api.adviserAutoAssign('round_robin'),
-                  'Unassigned tasks assigned via round-robin rotation.',
-                )
-              }
-              className="min-h-[34px] rounded-md border border-[#e1e6e3] bg-white px-3 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4] disabled:opacity-50"
-            >
-              Auto-assign (Round-robin)
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Main Work Queue Workbench */}
       <div className="overflow-hidden rounded-xl border border-[#e1e6e3] bg-white">
         {/* Filter & Search Toolbar */}
@@ -256,42 +212,19 @@ export function AdviserWorkQueueTab({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-[#e1e6e3] bg-[#f3f5f4] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => onChangeScope('all')}
-                className={`min-h-[34px] rounded-md px-2.5 font-semibold ${
-                  queueScope === 'all' ? 'bg-white text-[#132620] shadow-xs' : 'text-[#52655e]'
-                }`}
-              >
-                Global queue
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeScope('mine')}
-                className={`min-h-[34px] rounded-md px-2.5 font-semibold ${
-                  queueScope === 'mine' ? 'bg-white text-[#132620] shadow-xs' : 'text-[#52655e]'
-                }`}
-              >
-                My queue (+ P1)
-              </button>
-            </div>
-
-            <div className="relative w-full lg:w-64">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52655e]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                aria-label={STRINGS.adviserPortal.searchPlaceholder}
-                placeholder={STRINGS.adviserPortal.searchPlaceholder}
-                value={searchQuery}
-                onChange={(e) => onChangeSearch(e.target.value)}
-                className="min-h-[40px] w-full rounded-lg border border-[#e1e6e3] bg-white pl-9 pr-3 text-xs text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-              />
-            </div>
+          <div className="relative w-full lg:w-64">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52655e]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label={STRINGS.adviserPortal.searchPlaceholder}
+              placeholder={STRINGS.adviserPortal.searchPlaceholder}
+              value={searchQuery}
+              onChange={(e) => onChangeSearch(e.target.value)}
+              className="min-h-[40px] w-full rounded-lg border border-[#e1e6e3] bg-white pl-9 pr-3 text-xs text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            />
           </div>
         </div>
 
@@ -299,8 +232,8 @@ export function AdviserWorkQueueTab({
         <div className="grid grid-cols-1 divide-y divide-[#e1e6e3] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           {/* Left Column: Work Queue List */}
           <div className={`lg:col-span-5 ${mobileDetailOpen ? 'hidden lg:block' : 'block'}`}>
-            <div className="flex items-center justify-between border-b border-[#e1e6e3] bg-[#fafbfa] px-5 py-3">
-              <h2 className="text-xs font-bold text-[#132620]">
+            <div className="flex items-center justify-between border-b border-[#e1e6e3] bg-[#fafbfa] px-3 py-1.5">
+              <h2 className="text-[11px] font-semibold text-[#52655e]">
                 {STRINGS.adviserPortal.queueHeading}
               </h2>
             </div>
@@ -332,7 +265,7 @@ export function AdviserWorkQueueTab({
                 )}
               </div>
             ) : (
-              <ul className="divide-y divide-[#e1e6e3]">
+              <ul className="max-h-[320px] divide-y divide-[#e1e6e3] overflow-y-auto">
                 {visibleTasks.map((t) => {
                   const isSelected = selectedTask?.task_id === t.task_id && !inspectedRequestId;
                   const mood = moodLabel(t.last_checkin_mood);
@@ -344,7 +277,7 @@ export function AdviserWorkQueueTab({
                           onSelectTask(t.task_id);
                           setMobileDetailOpen(true);
                         }}
-                        className={`block w-full px-5 py-4 text-left transition-colors duration-150 ${
+                        className={`block w-full px-4 py-2.5 text-left transition-colors duration-150 ${
                           isSelected ? 'bg-[#f3f5f4]' : 'bg-white hover:bg-[#fafbfa]'
                         }`}
                       >
@@ -436,17 +369,17 @@ export function AdviserWorkQueueTab({
 
           {/* Right Column: Selected Item Inspection & Actions */}
           <div className={`lg:col-span-7 ${mobileDetailOpen ? 'block' : 'hidden lg:block'}`}>
-            <div className="flex items-center justify-between border-b border-[#e1e6e3] bg-[#fafbfa] px-5 py-3">
+            <div className="flex items-center justify-between border-b border-[#e1e6e3] bg-[#fafbfa] px-3 py-1.5">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setMobileDetailOpen(false)}
-                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[#e1e6e3] bg-white px-2.5 text-xs font-semibold text-[#132620] lg:hidden"
+                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[#e1e6e3] bg-white px-2 text-[11px] font-semibold text-[#132620] lg:hidden"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Queue</span>
+                  <span>{STRINGS.adviserPortal.queueHeading}</span>
                 </button>
-                <h2 className="text-xs font-bold text-[#132620]">
+                <h2 className="text-[11px] font-semibold text-[#52655e]">
                   {STRINGS.adviserPortal.detailHeading}
                 </h2>
               </div>
@@ -1110,9 +1043,9 @@ export function AdviserWorkQueueTab({
         {!queueData || queueData.requests.length === 0 ? (
           <p className="p-5 text-xs text-[#52655e]">{STRINGS.adviserPortal.noRequestsBody}</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="max-h-[330px] overflow-auto">
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-[#fafbfa]">
                 <tr className="border-b border-[#e1e6e3] bg-[#fafbfa] text-[#52655e]">
                   <th className="px-4 py-3 font-semibold">
                     {STRINGS.adviserPortal.tableCols.student}

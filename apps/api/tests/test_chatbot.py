@@ -103,6 +103,66 @@ def test_chatbot_uses_server_key_for_verified_non_minor_student(monkeypatch) -> 
     assert captured["headers"] == {"Authorization": "Bearer chatbot-test-key"}
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert "system" in [message["role"] for message in captured["json"]["messages"]]
+    system_prompt = captured["json"]["messages"][0]["content"]
+    assert "university students" in system_prompt
+
+
+def test_chatbot_coaches_signed_in_adviser_on_how_to_assist(monkeypatch) -> None:
+    client = _make_client(groq_chatbot_key="chatbot-test-key")
+    captured: dict[str, object] = {}
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "Review the approved share, then you decide waitlist approval."
+                        }
+                    }
+                ]
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs) -> None:
+            captured["timeout"] = kwargs["timeout"]
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback) -> None:
+            return None
+
+        async def post(self, url, *, headers, json):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["json"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr("app.main.httpx.AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/api/chatbot",
+        headers=_login_headers(client, "ADV-PRIYA"),
+        json={
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "I have doubts on how to assist a student after a worse check-in.",
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "groq"
+    assert "waitlist approval" in response.json()["reply"]
+    system_prompt = captured["json"]["messages"][0]["content"]
+    assert "wellbeing advisers" in system_prompt
+    assert "People decide every change" in system_prompt
+    assert captured["headers"] == {"Authorization": "Bearer chatbot-test-key"}
 
 
 def test_anonymous_and_minor_chat_uses_local_support_without_groq(monkeypatch) -> None:

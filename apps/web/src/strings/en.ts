@@ -565,8 +565,6 @@ export const STRINGS = {
     riskLabel: 'Risk',
     refreshButton: 'Refresh Priorities',
     refreshingButton: 'Refreshing priorities...',
-    prioritiesRefreshedNotice:
-      'Priorities refreshed using the latest student conversations, check-ins, and follow-ups.',
     searchPlaceholder: 'Filter by student name, ref, or record number...',
     sortHint: 'Ordered by Critical P1, priority tier, overdue SLA, and dynamic urgency',
     priorityTiers: {
@@ -584,8 +582,8 @@ export const STRINGS = {
       worseCheckins: 'Worse check-ins',
       deptFollowups: 'Office follow-ups',
     },
-    queueHeading: 'Adviser work queue',
-    detailHeading: 'Review & follow-up',
+    queueHeading: 'Queue',
+    detailHeading: 'Review',
     requestsHeading: 'Student-approved requests',
     requestsSubheading:
       'Approved wellbeing requests synced across Meanwhile and ServiceNow. Select any row to inspect approved shares.',
@@ -634,6 +632,46 @@ export const STRINGS = {
       same: 'Same',
       worse: 'Worse',
     },
+  },
+  chatbot: {
+    student: {
+      launcher: 'Not feeling good? Talk to me',
+      title: 'A little support',
+      subtitle: 'A kind place to pause. Not a replacement for a person.',
+      initial:
+        "Hi, I'm here with you. You can share as much or as little as you'd like.",
+      placeholder: "What's on your mind?",
+      sending: 'Taking a moment to respond...',
+      localError:
+        "I couldn't connect to chat just now, but I'm still here with you. What feels most important right now? If you'd like to talk to a person, try Support or Urgent Help.",
+      privacy:
+        "Messages may be sent to Groq for a reply; this chat isn't saved to your account. For urgent help, use",
+      urgentLink: 'Urgent Help',
+      closeLabel: 'Close support chat',
+      openLabel: 'Not feeling good? Talk to me',
+    },
+    adviser: {
+      launcher: 'Any doubts on how to assist students? Talk to me',
+      title: 'How to assist students',
+      subtitle: 'Ask when you are unsure. You still decide every action.',
+      initial:
+        "Hi. If you have any doubts on how to assist a student, talk to me the same way you would a colleague. I'll walk through practical next steps — you remain the decision-maker.",
+      placeholder: 'What are you unsure about?',
+      sending: 'Taking a moment to respond...',
+      localError:
+        "I couldn't connect just now. You can still use the work queue and Urgent Help. Ask again if you have doubts about how to assist a student.",
+      privacy:
+        'This chat is not saved to a student record. Do not paste original messages. For immediate danger, use',
+      urgentLink: 'Urgent Help',
+      closeLabel: 'Close adviser chat',
+      openLabel: 'Any doubts on how to assist students? Talk to me',
+    },
+    safetyHeading: 'If you are in immediate danger, call 112.',
+    safetyStaffHeading: 'If a student is in immediate danger, they should call 112.',
+    teleManas: 'Call Tele-MANAS: 14416',
+    openUrgent: 'Open Urgent Help',
+    sendLabel: 'Send message',
+    logLabel: 'Chat messages',
   },
   common: {
     loading: 'Loading...',

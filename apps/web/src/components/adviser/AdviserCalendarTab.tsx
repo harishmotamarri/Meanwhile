@@ -1,5 +1,4 @@
-import { Calendar as CalendarIcon, Check, Clock, Users } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Clock, Users } from 'lucide-react';
 import { BLOCK_CODES, DAYS_OF_WEEK, type BlockCode } from '../../lib/availability';
 import { api } from '../../lib/api';
 import { formatIstDateTime } from '../../lib/time';
@@ -11,8 +10,6 @@ import type {
   StudentUser,
 } from '../../types';
 
-type CalendarViewMode = 'daily' | 'weekly' | 'monthly';
-
 interface AdviserCalendarTabProps {
   user: StudentUser;
   queueData: AdviserQueueResponse | null;
@@ -20,31 +17,6 @@ interface AdviserCalendarTabProps {
   workloads: AdviserWorkloadsResponse | null;
   busy: boolean;
   runAdviserAction: (fn: () => Promise<unknown>, successMessage: string) => Promise<void>;
-}
-
-function istDateParts(iso: string): { dayKey: string; weekStartKey: string; monthKey: string } {
-  const d = new Date(iso);
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  const dayKey = fmt.format(d);
-  const [y, m, day] = dayKey.split('-').map(Number);
-  const utcDate = new Date(Date.UTC(y, m - 1, day));
-  const weekday = utcDate.getUTCDay(); // 0=Sun..6=Sat
-  const diffToMon = weekday === 0 ? -6 : 1 - weekday;
-  utcDate.setUTCDate(utcDate.getUTCDate() + diffToMon);
-  const weekStartKey = utcDate.toISOString().slice(0, 10);
-  return { dayKey, weekStartKey, monthKey: dayKey.slice(0, 7) };
-}
-
-function slotStatusBadge(status: string): string {
-  if (status === 'booked') return 'border-[#cfe4dc] bg-[#f0f8f5] text-[#164b3e]';
-  if (status === 'held') return 'border-[#f4d28d] bg-[#fffaf0] text-[#92400e]';
-  if (status === 'released') return 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]';
-  return 'border-[#e1e6e3] bg-[#fafbfa] text-[#132620]';
 }
 
 export function AdviserCalendarTab({
@@ -55,32 +27,13 @@ export function AdviserCalendarTab({
   busy,
   runAdviserAction,
 }: AdviserCalendarTabProps) {
-  const [viewMode, setViewMode] = useState<CalendarViewMode>('weekly');
-  const [selectedStudentBySlot, setSelectedStudentBySlot] = useState<Record<string, string>>({});
-
   const nowIso = availabilityOverview?.now_utc ?? queueData?.now_utc ?? '';
-  const nowParts = nowIso ? istDateParts(nowIso) : null;
   const slots = availabilityOverview?.slots ?? [];
   const offers = availabilityOverview?.offers ?? [];
-  const waitingStudents = (availabilityOverview?.students ?? []).filter(
-    (s) => s.waitlist_status === 'waiting',
-  );
-
-  const filteredSlots = slots.filter((slot) => {
-    if (!nowParts) return true;
-    const parts = istDateParts(slot.starts_at);
-    if (viewMode === 'daily') return parts.dayKey === nowParts.dayKey;
-    if (viewMode === 'weekly') return parts.weekStartKey === nowParts.weekStartKey;
-    return parts.monthKey === nowParts.monthKey;
-  });
 
   const bookedUpcoming = slots.filter(
     (s) => s.status === 'booked' && (!nowIso || s.starts_at >= nowIso),
   );
-  const todaysSessions = bookedUpcoming.filter(
-    (s) => nowParts && istDateParts(s.starts_at).dayKey === nowParts.dayKey,
-  );
-  const openOrReleased = slots.filter((s) => s.status === 'open' || s.status === 'released');
 
   const myWorkload = workloads?.advisers.find((a) => a.adviser_ref === user.student_ref);
   const unresolvedFollowups =
@@ -143,126 +96,6 @@ export function AdviserCalendarTab({
             </span>
           </div>
         </div>
-      </section>
-
-      {/* Calendar Schedule View (Daily / Weekly / Monthly) */}
-      <section
-        aria-labelledby="calendar-schedule-heading"
-        className="space-y-4 rounded-xl border border-[#e1e6e3] bg-white p-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e6e3] pb-4">
-          <div className="flex items-center gap-2">
-            <CalendarIcon className="h-4 w-4 text-[#1a6354]" aria-hidden="true" />
-            <div>
-              <h2 id="calendar-schedule-heading" className="text-sm font-bold text-[#132620]">
-                Session calendar &amp; appointment management
-              </h2>
-              <p className="text-xs text-[#52655e]">
-                {todaysSessions.length} today · {openOrReleased.length} open/released ·{' '}
-                {waitingStudents.length} students waiting for matching
-              </p>
-            </div>
-          </div>
-
-          <div className="inline-flex rounded-lg border border-[#e1e6e3] bg-[#f3f5f4] p-0.5 text-xs">
-            {(['daily', 'weekly', 'monthly'] as CalendarViewMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setViewMode(mode)}
-                className={`min-h-[34px] rounded-md px-3 font-semibold capitalize ${
-                  viewMode === mode ? 'bg-white text-[#132620] shadow-xs' : 'text-[#52655e]'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {filteredSlots.length === 0 ? (
-          <p className="py-4 text-xs text-[#52655e]">
-            No slots in this {viewMode} window.
-          </p>
-        ) : (
-          <ul className="divide-y divide-[#e1e6e3]">
-            {filteredSlots.map((slot) => {
-              const defaultRef =
-                slot.matching_student_refs[0] ?? waitingStudents[0]?.student_ref ?? '';
-              const chosenRef = selectedStudentBySlot[slot.id] ?? defaultRef;
-              return (
-                <li
-                  key={slot.id}
-                  className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-[#132620]">
-                        {slot.counsellor_label}
-                      </span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold capitalize ${slotStatusBadge(slot.status)}`}
-                      >
-                        {slot.status}
-                      </span>
-                      <span className="text-xs text-[#52655e]">
-                        {STRINGS.availability.dayNames[slot.day_of_week - 1]}{' '}
-                        {STRINGS.availability.blockNames[slot.block_code]}
-                      </span>
-                    </div>
-                    <p className="font-mono-num text-xs text-[#52655e]">
-                      {formatIstDateTime(slot.starts_at)} – {formatIstDateTime(slot.ends_at)}
-                      {slot.booked_by_student_ref ? ` · Booked by ${slot.booked_by_student_ref}` : ''}
-                      {slot.held_by_student_ref ? ` · Held for ${slot.held_by_student_ref}` : ''}
-                      {slot.matching_student_refs.length > 0 && slot.status === 'open'
-                        ? ` · Matches: ${slot.matching_student_refs.join(', ')}`
-                        : ''}
-                    </p>
-                  </div>
-
-                  {(slot.status === 'open' || slot.status === 'released') &&
-                    waitingStudents.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label={`Select waiting student for ${slot.counsellor_label}`}
-                          value={chosenRef}
-                          onChange={(e) =>
-                            setSelectedStudentBySlot((prev) => ({
-                              ...prev,
-                              [slot.id]: e.target.value,
-                            }))
-                          }
-                          className="min-h-[34px] rounded-md border border-[#d7dfdb] bg-white px-2 text-xs"
-                        >
-                          {waitingStudents.map((st) => (
-                            <option key={st.student_ref} value={st.student_ref}>
-                              {st.display_name} ({st.student_ref})
-                              {slot.matching_student_refs.includes(st.student_ref)
-                                ? ' · matches'
-                                : ''}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={busy || !chosenRef}
-                          onClick={() =>
-                            void runAdviserAction(
-                              () => api.adviserOfferSlot(slot.id, { student_ref: chosenRef }),
-                              `Slot offered to ${chosenRef} for explicit confirmation.`,
-                            )
-                          }
-                          className="min-h-[34px] rounded-md bg-[#1a6354] px-3 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-50"
-                        >
-                          Offer slot
-                        </button>
-                      </div>
-                    )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -365,8 +198,8 @@ export function AdviserCalendarTab({
           {offers.length === 0 ? (
             <p className="text-xs text-[#52655e]">No slot offers yet.</p>
           ) : (
-            <ul className="divide-y divide-[#e1e6e3] text-xs">
-              {offers.slice(0, 8).map((offer) => (
+            <ul className="max-h-[300px] divide-y divide-[#e1e6e3] overflow-y-auto text-xs">
+              {offers.map((offer) => (
                 <li
                   key={offer.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-2.5"

@@ -597,7 +597,11 @@ export default function App() {
         )}
       </main>
 
-      <WellbeingChatbot key={user?.id ?? 'anonymous'} onNavigate={navigate} />
+      <WellbeingChatbot
+        key={user?.id ?? 'anonymous'}
+        variant={isAdviser ? 'adviser' : 'student'}
+        onNavigate={navigate}
+      />
 
       {user && !isAdviser && activeOffer && route !== '/urgent' && (
         <SlotOfferModal

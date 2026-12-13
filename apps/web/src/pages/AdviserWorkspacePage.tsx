@@ -12,7 +12,6 @@ import { usePolling } from '../hooks/usePolling';
 import { api } from '../lib/api';
 import { STRINGS } from '../strings/en';
 import type {
-  AdviserAiSupportConfigResponse,
   AdviserAvailabilityOverview,
   AdviserQueueResponse,
   AdviserRequestDetail,
@@ -33,11 +32,9 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   const [workloads, setWorkloads] = useState<AdviserWorkloadsResponse | null>(null);
   const [availabilityOverview, setAvailabilityOverview] =
     useState<AdviserAvailabilityOverview | null>(null);
-  const [aiConfig, setAiConfig] = useState<AdviserAiSupportConfigResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [activeFilter, setActiveFilter] = useState<QueueTab>('all_open');
-  const [queueScope, setQueueScope] = useState<'all' | 'mine'>('all');
   const [reassignTarget, setReassignTarget] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -64,11 +61,10 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadQueue = useCallback(
-    async (tabOverride?: QueueTab, scopeOverride?: 'all' | 'mine') => {
+    async (tabOverride?: QueueTab) => {
       const tab = tabOverride ?? activeFilter;
-      const scope = scopeOverride ?? queueScope;
       try {
-        const q = await api.adviserQueue(tab, scope);
+        const q = await api.adviserQueue(tab, 'all');
         setQueueData(q);
         setErrorMsg(null);
       } catch (err) {
@@ -77,19 +73,17 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
         setLoading(false);
       }
     },
-    [activeFilter, queueScope],
+    [activeFilter],
   );
 
   const loadWorkloadsAndOverview = useCallback(async () => {
     try {
-      const [w, ov, ai] = await Promise.all([
+      const [w, ov] = await Promise.all([
         api.adviserWorkloads(),
         api.adviserAvailabilityOverview(),
-        api.adviserAiSupportConfig(),
       ]);
       setWorkloads(w);
       setAvailabilityOverview(ov);
-      setAiConfig(ai);
       setReassignTarget((curr) =>
         curr && w.advisers.some((a) => a.adviser_ref === curr)
           ? curr
@@ -115,7 +109,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   useEffect(() => {
     let active = true;
     api
-      .adviserQueue(activeFilter, queueScope)
+      .adviserQueue(activeFilter, 'all')
       .then((q) => {
         if (!active) return;
         setQueueData(q);
@@ -130,7 +124,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     return () => {
       active = false;
     };
-  }, [activeFilter, queueScope]);
+  }, [activeFilter]);
 
   useEffect(() => {
     void loadWorkloadsAndOverview();
@@ -243,7 +237,6 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
           setFetchedDetail({ requestId: activeRequestId, detail });
         }
       }
-      setNotice(STRINGS.adviserPortal.prioritiesRefreshedNotice);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : STRINGS.errors.generic);
     } finally {
@@ -373,8 +366,6 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
             setSelectedTaskId(null);
             setActiveFilter(tab);
           }}
-          queueScope={queueScope}
-          onChangeScope={setQueueScope}
           searchQuery={searchQuery}
           onChangeSearch={setSearchQuery}
           visibleTasks={visibleTasks}
@@ -429,12 +420,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
 
       {primaryTab === 'resources' && (
         <AdviserResourcesTab
-          user={user}
-          workloads={workloads}
-          aiConfig={aiConfig}
-          busy={busy}
           onSlotChanged={() => void Promise.all([loadQueue(), loadWorkloadsAndOverview()])}
-          runAdviserAction={runAdviserAction}
         />
       )}
     </section>

@@ -8,7 +8,7 @@ import { AdviserResourcesTab } from '../components/adviser/AdviserResourcesTab';
 import { AdviserWorkQueueTab } from '../components/adviser/AdviserWorkQueueTab';
 import { api } from '../lib/api';
 import { STRINGS } from '../strings/en';
-import type { AdviserAiSupportConfigResponse, AdviserWorkloadsResponse, StudentUser } from '../types';
+import type { AdviserWorkloadsResponse, StudentUser } from '../types';
 
 const ADVISER_USER: StudentUser = {
   id: 'adv-1',
@@ -36,23 +36,6 @@ const WORKLOADS: AdviserWorkloadsResponse = {
       available_blocks: [],
     },
   ],
-};
-
-const AI_CONFIG: AdviserAiSupportConfigResponse = {
-  threshold: 50,
-  min_threshold: 10,
-  max_threshold: 90,
-  updated_at: null,
-  updated_by: null,
-  history: [],
-  overview: {
-    students_using_ai: 0,
-    active_conversations: 0,
-    completed_conversations: 0,
-    human_escalations: 0,
-    sessions_requiring_followup: 0,
-  },
-  sessions: [],
 };
 
 describe('Adviser tabs trimmed copy', () => {
@@ -102,6 +85,11 @@ describe('Adviser tabs trimmed copy', () => {
     );
     expect(container.textContent).not.toContain(STRINGS.adviserPortal.privacyBanner);
     expect(container.textContent).not.toContain('Jump directly to priority triage');
+    expect(container.textContent).not.toContain('Quick actions');
+    expect(container.textContent).not.toContain('Open Work Queue');
+    expect(container.textContent).not.toContain('Review Critical Alerts');
+    expect(container.textContent).not.toContain('View Calendar');
+    expect(container.textContent).not.toContain('Manage Availability');
 
     act(() =>
       root.render(
@@ -111,8 +99,6 @@ describe('Adviser tabs trimmed copy', () => {
           loading={false}
           activeFilter="all_open"
           onChangeFilter={vi.fn()}
-          queueScope="all"
-          onChangeScope={vi.fn()}
           searchQuery=""
           onChangeSearch={vi.fn()}
           visibleTasks={[]}
@@ -144,7 +130,10 @@ describe('Adviser tabs trimmed copy', () => {
     );
     expect(container.textContent).not.toContain(STRINGS.adviserPortal.sortHint);
     expect(container.textContent).not.toContain(STRINGS.adviserPortal.requestsSubheading);
-    expect(container.textContent).toContain('Unassigned open tasks:');
+    expect(container.textContent).not.toContain('My queue (+ P1)');
+    expect(container.textContent).not.toContain('Unassigned open tasks:');
+    expect(container.textContent).not.toContain('Auto-assign (Least-loaded)');
+    expect(container.textContent).not.toContain('Auto-assign (Round-robin)');
 
     act(() =>
       root.render(
@@ -159,22 +148,68 @@ describe('Adviser tabs trimmed copy', () => {
       ),
     );
     expect(container.textContent).not.toContain('Calendar changes never affect task priority');
+    expect(container.textContent).not.toContain('Session calendar & appointment management');
 
     await act(async () => {
       root.render(
         <AdviserResourcesTab
-          user={ADVISER_USER}
-          workloads={WORKLOADS}
-          aiConfig={AI_CONFIG}
-          busy={false}
           onSlotChanged={vi.fn()}
-          runAdviserAction={vi.fn().mockResolvedValue(undefined)}
         />,
       );
       await Promise.resolve();
     });
+    expect(container.textContent).not.toContain('AI Support Assistant threshold & overview');
+    expect(container.textContent).not.toContain('Adviser workspace settings');
     expect(container.textContent).not.toContain('Students with priority score below threshold X');
     expect(container.textContent).not.toContain('Configure your assignment availability');
     expect(container.textContent).not.toContain('configured Supabase project');
+    expect(container.textContent).toContain('Create schedule slot');
+    expect(container.textContent).toContain('Create support directory entry');
+    expect(container.textContent).not.toContain('No schedule slots.');
+    expect(container.textContent).not.toContain('No support directory entries.');
+  });
+
+  it('uses compact queue and review headings', () => {
+    act(() =>
+      root.render(
+        <AdviserWorkQueueTab
+          queueData={null}
+          workloads={WORKLOADS}
+          loading={false}
+          activeFilter="all_open"
+          onChangeFilter={vi.fn()}
+          searchQuery=""
+          onChangeSearch={vi.fn()}
+          visibleTasks={[]}
+          selectedTask={null}
+          inspectedRequestId={null}
+          onSelectTask={vi.fn()}
+          onInspectRequest={vi.fn()}
+          requestDetail={null}
+          supportItems={[]}
+          selectedSupportItemId=""
+          onSelectSupportItem={vi.fn()}
+          loadingSupportItems={false}
+          supportItemError={false}
+          onReloadSupportItems={vi.fn().mockResolvedValue(undefined)}
+          internalNotesInput=""
+          onChangeInternalNotes={vi.fn()}
+          highPriorityToggle={false}
+          onChangeHighPriority={vi.fn()}
+          clarificationInput=""
+          onChangeClarification={vi.fn()}
+          deptTargetInput="Academic office"
+          onChangeDeptTarget={vi.fn()}
+          reassignTarget="ADV-1"
+          onChangeReassignTarget={vi.fn()}
+          busy={false}
+          runAdviserAction={vi.fn().mockResolvedValue(undefined)}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(STRINGS.adviserPortal.queueHeading);
+    expect(container.textContent).toContain(STRINGS.adviserPortal.detailHeading);
+    expect(container.textContent).not.toContain('Adviser work queue');
+    expect(container.textContent).not.toContain('Review & follow-up');
   });
 });

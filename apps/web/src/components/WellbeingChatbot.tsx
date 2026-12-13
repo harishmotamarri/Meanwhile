@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Heart, LoaderCircle, MessageCircle, Send, X } from 'lucide-react';
 import { api, type ChatbotMessage } from '../lib/api';
+import { STRINGS } from '../strings/en';
 import type { AppRoute } from './TopBar';
 
-const INITIAL_MESSAGE = "Hi, I'm here with you. You can share as much or as little as you'd like.";
-const LOCAL_MESSAGE =
-  "I couldn't connect to chat just now, but I'm still here with you. What feels most important right now? If you'd like to talk to a person, try Support or Urgent Help.";
+export type ChatbotVariant = 'student' | 'adviser';
 
 interface WellbeingChatbotProps {
   onNavigate: (route: AppRoute) => void;
+  variant?: ChatbotVariant;
 }
 
-export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
+export function WellbeingChatbot({ onNavigate, variant = 'student' }: WellbeingChatbotProps) {
+  const copy = STRINGS.chatbot[variant];
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatbotMessage[]>([
-    { role: 'assistant', content: INITIAL_MESSAGE },
+    { role: 'assistant', content: copy.initial },
   ]);
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -49,7 +50,7 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
       }
     } catch {
       setDraft('');
-      const assistantMessage: ChatbotMessage = { role: 'assistant', content: LOCAL_MESSAGE };
+      const assistantMessage: ChatbotMessage = { role: 'assistant', content: copy.localError };
       setMessages((current) => [...current, assistantMessage].slice(-12));
     } finally {
       setIsSending(false);
@@ -67,11 +68,9 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
           <header className="flex items-start justify-between gap-3 bg-[#1a6354] px-4 py-3 text-white">
             <div>
               <h2 id="wellbeing-chat-title" className="font-sans text-base font-semibold">
-                A little support
+                {copy.title}
               </h2>
-              <p className="mt-1 text-xs text-white/90">
-                A kind place to pause. Not a replacement for a person.
-              </p>
+              <p className="mt-1 text-xs text-white/90">{copy.subtitle}</p>
             </div>
             <button
               type="button"
@@ -85,7 +84,7 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
 
           <div
             role="log"
-            aria-label="Chat messages"
+            aria-label={STRINGS.chatbot.logLabel}
             className="flex-1 space-y-3 overflow-y-auto p-4"
           >
             {messages.map((message, index) => (
@@ -103,7 +102,7 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
             {isSending && (
               <p role="status" className="flex items-center gap-2 text-sm text-[#52655e]">
                 <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-                Taking a moment to respond...
+                {copy.sending}
               </p>
             )}
           </div>
@@ -111,20 +110,22 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
           {safetyTriggered && (
             <aside className="border-t border-[#e1e6e3] bg-[#fff8f1] p-3">
               <p className="text-sm font-semibold text-[#132620]">
-                If you are in immediate danger, call 112.
+                {variant === 'adviser'
+                  ? STRINGS.chatbot.safetyStaffHeading
+                  : STRINGS.chatbot.safetyHeading}
               </p>
               <a
                 href="tel:14416"
                 className="mt-1 inline-block min-h-[44px] py-2 text-sm font-semibold text-[#1a6354] underline"
               >
-                Call Tele-MANAS: 14416
+                {STRINGS.chatbot.teleManas}
               </a>
               <button
                 type="button"
                 onClick={() => onNavigate('/urgent')}
                 className="ml-3 min-h-[44px] text-sm font-semibold text-[#1a6354] underline"
               >
-                Open Urgent Help
+                {STRINGS.chatbot.openUrgent}
               </button>
             </aside>
           )}
@@ -142,27 +143,26 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
                 disabled={isSending}
                 maxLength={1200}
                 rows={2}
-                placeholder="What's on your mind?"
+                placeholder={copy.placeholder}
                 className="min-h-[44px] flex-1 resize-none rounded-xl border border-[#cbd6d1] px-3 py-2 text-sm text-[#132620] outline-none focus:border-[#1a6354] focus:ring-2 focus:ring-[#1a6354]/20"
               />
               <button
                 type="submit"
                 disabled={!draft.trim() || isSending}
-                aria-label="Send message"
+                aria-label={STRINGS.chatbot.sendLabel}
                 className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[#1a6354] text-white hover:bg-[#144f43] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send size={18} aria-hidden="true" />
               </button>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-[#52655e]">
-              Messages may be sent to Groq for a reply; this chat isn't saved to your account. For
-              urgent help, use{' '}
+              {copy.privacy}{' '}
               <button
                 type="button"
                 onClick={() => onNavigate('/urgent')}
                 className="font-semibold underline"
               >
-                Urgent Help
+                {copy.urgentLink}
               </button>
               .
             </p>
@@ -172,7 +172,7 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
 
       <button
         type="button"
-        aria-label={isOpen ? 'Close support chat' : 'Not feeling good? Talk to me'}
+        aria-label={isOpen ? copy.closeLabel : copy.openLabel}
         aria-expanded={isOpen}
         aria-controls={isOpen ? 'wellbeing-chat-panel' : undefined}
         onClick={() => setIsOpen((open) => !open)}
@@ -183,7 +183,7 @@ export function WellbeingChatbot({ onNavigate }: WellbeingChatbotProps) {
         ) : (
           <>
             <Heart size={19} aria-hidden="true" />
-            <span>Not feeling good? Talk to me</span>
+            <span>{copy.launcher}</span>
             <MessageCircle size={18} aria-hidden="true" />
           </>
         )}

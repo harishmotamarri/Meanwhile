@@ -1,12 +1,8 @@
 import {
-  AlertTriangle,
   ArrowRight,
   Bell,
-  Calendar,
   CheckCircle2,
   Clock,
-  Inbox,
-  Users,
 } from 'lucide-react';
 import { formatIstDateTime } from '../../lib/time';
 import { STRINGS } from '../../strings/en';
@@ -148,52 +144,6 @@ export function AdviserOverviewTab({
         </div>
       </section>
 
-      {/* Quick Actions */}
-      <section
-        aria-labelledby="overview-quick-actions-heading"
-        className="rounded-xl border border-[#e1e6e3] bg-white p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="overview-quick-actions-heading" className="text-sm font-bold text-[#132620]">
-            Quick actions
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigateTab('queue', 'all_open')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1a6354] px-3.5 text-xs font-semibold text-white hover:bg-[#144f43]"
-            >
-              <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Open Work Queue</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('queue', 'critical_alerts')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3.5 text-xs font-semibold text-[#991b1b] hover:bg-[#fee2e2]"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Review Critical Alerts ({counts?.critical_alerts ?? 0})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('calendar')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#e1e6e3] bg-white px-3.5 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4]"
-            >
-              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>View Calendar</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('resources')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#e1e6e3] bg-white px-3.5 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4]"
-            >
-              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Manage Availability</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Important Notifications */}
         <section
@@ -224,8 +174,8 @@ export function AdviserOverviewTab({
               <span>No unread notifications.</span>
             </div>
           ) : (
-            <ul className="divide-y divide-[#e1e6e3]">
-              {unreadNotifications.slice(0, 6).map((notification) => {
+            <ul className="max-h-[340px] divide-y divide-[#e1e6e3] overflow-y-auto">
+              {unreadNotifications.map((notification) => {
                 const isCritical =
                   notification.kind.includes('critical') ||
                   notification.title.toLowerCase().includes('critical');
