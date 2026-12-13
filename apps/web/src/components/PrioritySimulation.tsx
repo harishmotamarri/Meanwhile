@@ -1,4 +1,4 @@
-import { ArrowDownUp, FilePlus2, RotateCcw } from 'lucide-react';
+import { ArrowDownUp, RotateCcw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { STRINGS } from '../strings/en';
 
@@ -12,13 +12,12 @@ interface SimulatedApplication {
 }
 
 interface PriorityComparison {
-  action: 'priority_change' | 'registration';
   before: SimulatedApplication[];
   after: SimulatedApplication[];
   applicationId: string;
-  fromPosition: number | null;
+  fromPosition: number;
   toPosition: number;
-  oldPriority: SimulatedPriority | null;
+  oldPriority: SimulatedPriority;
   newPriority: SimulatedPriority;
 }
 
@@ -60,47 +59,57 @@ function cloneSampleApplications(): SimulatedApplication[] {
 export function PrioritySimulation() {
   const [applications, setApplications] = useState(cloneSampleApplications);
   const [comparison, setComparison] = useState<PriorityComparison | null>(null);
-  const [complaintPriority, setComplaintPriority] = useState<SimulatedPriority>('Critical');
   const orderedApplications = useMemo(() => sortApplications(applications), [applications]);
   const rowElements = useRef(new Map<string, HTMLLIElement>());
-  const previousPositions = useRef(new Map<string, number>());
+  const boardElements = useRef(new Map<string, HTMLLIElement>());
+  const previousPositions = useRef(new Map<string, { top: number; left: number }>());
   const animationFrame = useRef<number | null>(null);
 
   useLayoutEffect(() => {
+    const animatedElements = [
+      ...[...rowElements.current].map(([id, element]) => [`list:${id}`, element] as const),
+      ...[...boardElements.current].map(([id, element]) => [`board:${id}`, element] as const),
+    ];
+
     if (animationFrame.current !== null) {
       window.cancelAnimationFrame(animationFrame.current);
       animationFrame.current = null;
-      for (const element of rowElements.current.values()) {
+      for (const [, element] of animatedElements) {
         element.style.transition = '';
         element.style.transform = '';
       }
     }
 
-    const currentPositions = new Map<string, number>();
-    for (const [applicationId, element] of rowElements.current) {
-      currentPositions.set(applicationId, element.getBoundingClientRect().top);
+    const currentPositions = new Map<string, { top: number; left: number }>();
+    for (const [key, element] of animatedElements) {
+      const { top, left } = element.getBoundingClientRect();
+      currentPositions.set(key, { top, left });
     }
 
     const prefersReducedMotion =
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     if (previousPositions.current.size > 0 && !prefersReducedMotion) {
-      const movingRows: Array<{ element: HTMLLIElement; offset: number }> = [];
-      for (const [applicationId, element] of rowElements.current) {
-        const previousTop = previousPositions.current.get(applicationId);
-        const currentTop = currentPositions.get(applicationId);
-        if (previousTop !== undefined && currentTop !== undefined && previousTop !== currentTop) {
-          movingRows.push({ element, offset: previousTop - currentTop });
+      const movingElements: Array<{ element: HTMLLIElement; x: number; y: number }> = [];
+      for (const [key, element] of animatedElements) {
+        const previous = previousPositions.current.get(key);
+        const current = currentPositions.get(key);
+        if (previous && current && (previous.top !== current.top || previous.left !== current.left)) {
+          movingElements.push({
+            element,
+            x: previous.left - current.left,
+            y: previous.top - current.top,
+          });
         }
       }
 
-      if (movingRows.length > 0) {
-        for (const { element, offset } of movingRows) {
+      if (movingElements.length > 0) {
+        for (const { element, x, y } of movingElements) {
           element.style.transition = 'none';
-          element.style.transform = `translateY(${offset}px)`;
+          element.style.transform = `translate(${x}px, ${y}px)`;
         }
-        void movingRows[0].element.offsetHeight;
+        void movingElements[0].element.offsetHeight;
         animationFrame.current = window.requestAnimationFrame(() => {
-          for (const { element } of movingRows) {
+          for (const { element } of movingElements) {
             element.style.transition = '';
             element.style.transform = '';
           }
@@ -131,7 +140,6 @@ export function PrioritySimulation() {
     const after = sortApplications(updatedApplications);
     setApplications(updatedApplications);
     setComparison({
-      action: 'priority_change',
       before,
       after,
       applicationId,
@@ -142,34 +150,9 @@ export function PrioritySimulation() {
     });
   };
 
-  const registerMockComplaint = () => {
-    const applicationId = `SIM-${1041 + applications.length}`;
-    const fifoOrder = Math.max(...applications.map((application) => application.fifoOrder)) + 1;
-    const newApplication: SimulatedApplication = {
-      id: applicationId,
-      waitingDays: 0,
-      priority: complaintPriority,
-      fifoOrder,
-    };
-    const before = orderedApplications;
-    const after = sortApplications([...applications, newApplication]);
-    setApplications((current) => [...current, newApplication]);
-    setComparison({
-      action: 'registration',
-      before,
-      after,
-      applicationId,
-      fromPosition: null,
-      toPosition: after.findIndex((application) => application.id === applicationId) + 1,
-      oldPriority: null,
-      newPriority: complaintPriority,
-    });
-  };
-
   const resetSimulation = () => {
     setApplications(cloneSampleApplications());
     setComparison(null);
-    setComplaintPriority('Critical');
   };
 
   return (
@@ -201,44 +184,77 @@ export function PrioritySimulation() {
       </div>
 
       <div className="p-4 sm:p-6">
-        <div className="mb-5 rounded-xl border border-[#cfe4dc] bg-[#f7fbf9] p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mb-6">
+          <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
-              <label
-                htmlFor="mock-complaint-priority"
-                className="block text-xs font-semibold text-[#132620]"
-              >
-                {STRINGS.prioritySimulation.registrationPriorityLabel}
-              </label>
+              <h3 className="text-sm font-bold text-[#132620]">
+                {STRINGS.prioritySimulation.visualBoardHeading}
+              </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#52655e]">
-                {STRINGS.prioritySimulation.registrationHint}
+                {STRINGS.prioritySimulation.visualBoardDescription}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                id="mock-complaint-priority"
-                aria-label={STRINGS.prioritySimulation.registrationPriorityLabel}
-                value={complaintPriority}
-                onChange={(event) =>
-                  setComplaintPriority(event.target.value as SimulatedPriority)
-                }
-                className={`min-h-[40px] w-36 rounded-lg border px-3 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354] ${PRIORITY_STYLES[complaintPriority]}`}
-              >
-                {PRIORITIES.map((priority) => (
-                  <option key={priority} value={priority}>
-                    {priority}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={registerMockComplaint}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1a6354] px-3 py-2 text-xs font-semibold text-white hover:bg-[#144f43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
-              >
-                <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {STRINGS.prioritySimulation.registerButton}
-              </button>
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#164b3e]">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#1a6354]" aria-hidden="true" />
+              {STRINGS.prioritySimulation.activeMarkerLabel}
+            </span>
+          </div>
+          <div className="relative mt-3">
+            <div
+              aria-hidden="true"
+              className="grid grid-cols-4 auto-rows-[4.5rem] gap-2 sm:auto-rows-[5.5rem]"
+            >
+              {Array.from({ length: 16 }, (_, index) => (
+                <div
+                  key={index}
+                  className="relative rounded-lg border border-dashed border-[#dce7e2] bg-[#f7faf8]"
+                >
+                  <span className="absolute left-2 top-1.5 font-mono-num text-[10px] text-[#8a9b94]">
+                    {index + 1}
+                  </span>
+                </div>
+              ))}
             </div>
+            <ol
+              aria-label={STRINGS.prioritySimulation.boardLabel}
+              className="absolute inset-0 grid grid-cols-4 auto-rows-[4.5rem] gap-2 sm:auto-rows-[5.5rem]"
+            >
+              {orderedApplications.map((application, index) => (
+                <li
+                  key={application.id}
+                  ref={(element) => {
+                    if (element) boardElements.current.set(application.id, element);
+                    else boardElements.current.delete(application.id);
+                  }}
+                  data-app-id={application.id}
+                  data-grid-position={index + 1}
+                  aria-label={`${STRINGS.prioritySimulation.positionLabel} ${index + 1}: ${application.id}, ${application.priority}`}
+                  style={{
+                    gridColumnStart: (index % 4) + 1,
+                    gridRowStart: Math.floor(index / 4) + 1,
+                  }}
+                  className={`relative flex flex-col items-center justify-center gap-1 rounded-lg border bg-white px-1.5 text-center shadow-sm transition-transform duration-500 ease-out motion-reduce:transition-none ${
+                    PRIORITY_STYLES[application.priority]
+                  } ${
+                    application.id === comparison?.applicationId
+                      ? 'ring-2 ring-[#1a6354] ring-offset-1'
+                      : ''
+                  }`}
+                >
+                  <span className="absolute left-1.5 top-1 font-mono-num text-[10px] font-semibold">
+                    {index + 1}
+                  </span>
+                  <span
+                    data-queue-dot
+                    aria-hidden="true"
+                    className="h-3 w-3 rounded-full bg-[#1a6354] shadow-[0_0_0_3px_rgba(26,99,84,0.12)]"
+                  />
+                  <span className="max-w-full truncate font-mono-num text-[10px] font-bold leading-tight">
+                    {application.id}
+                  </span>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
 
@@ -314,17 +330,12 @@ export function PrioritySimulation() {
               aria-live="polite"
               className="mb-4 rounded-lg border border-[#cfe4dc] bg-[#f0f8f5] px-4 py-3 text-sm font-semibold text-[#164b3e]"
             >
-              {comparison.action === 'registration'
-                ? STRINGS.prioritySimulation.registrationSummary
-                    .replace('{applicationId}', comparison.applicationId)
-                    .replace('{priority}', comparison.newPriority)
-                    .replace('{toPosition}', String(comparison.toPosition))
-                : STRINGS.prioritySimulation.changeSummary
-                    .replace('{applicationId}', comparison.applicationId)
-                    .replace('{fromPosition}', String(comparison.fromPosition))
-                    .replace('{oldPriority}', comparison.oldPriority ?? '')
-                    .replace('{toPosition}', String(comparison.toPosition))
-                    .replace('{newPriority}', comparison.newPriority)}
+              {STRINGS.prioritySimulation.changeSummary
+                .replace('{applicationId}', comparison.applicationId)
+                .replace('{fromPosition}', String(comparison.fromPosition))
+                .replace('{oldPriority}', comparison.oldPriority)
+                .replace('{toPosition}', String(comparison.toPosition))
+                .replace('{newPriority}', comparison.newPriority)}
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               {(

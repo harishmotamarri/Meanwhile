@@ -55,6 +55,13 @@ describe('PrioritySimulation', () => {
     expect(container.textContent).toContain('SIM-1041');
     expect(container.textContent).toContain('28 days waiting');
     expect(container.textContent).toContain('High');
+    expect(container.querySelectorAll('[data-queue-dot]')).toHaveLength(6);
+    expect(
+      container
+        .querySelector(`[aria-label="${STRINGS.prioritySimulation.boardLabel}"]`)
+        ?.querySelector('[data-grid-position="5"]')
+        ?.getAttribute('data-app-id'),
+    ).toBe('SIM-1045');
     expect(appIdsInList(STRINGS.prioritySimulation.currentQueueLabel)).toEqual([
       'SIM-1041',
       'SIM-1042',
@@ -86,46 +93,12 @@ describe('PrioritySimulation', () => {
     );
     expect(container.textContent).toContain('Before change');
     expect(container.textContent).toContain('After simulated change');
-  });
-
-  it('registers a mock complaint and moves its higher priority to the front automatically', () => {
-    renderSimulation();
-    const registerButton = [...container.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes(STRINGS.prioritySimulation.registerButton),
-    );
-    expect(registerButton).toBeDefined();
-    act(() => registerButton?.click());
-
-    expect(appIdsInList(STRINGS.prioritySimulation.currentQueueLabel)[0]).toBe('SIM-1047');
-    expect(container.textContent).toContain('SIM-1047 registered with Critical priority');
     expect(
-      container.querySelector(`[aria-label="${STRINGS.prioritySimulation.beforeLabel}"]`),
-    ).toBeTruthy();
-    expect(
-      container.querySelector(`[aria-label="${STRINGS.prioritySimulation.afterLabel}"]`),
-    ).toBeTruthy();
-
-    const registrationPriority = container.querySelector<HTMLSelectElement>(
-      '#mock-complaint-priority',
-    );
-    expect(registrationPriority).toBeDefined();
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
-        registrationPriority,
-        'High',
-      );
-      registrationPriority?.dispatchEvent(new Event('change', { bubbles: true }));
-      registerButton?.click();
-    });
-    expect(appIdsInList(STRINGS.prioritySimulation.currentQueueLabel).slice(0, 4)).toEqual([
-      'SIM-1047',
-      'SIM-1041',
-      'SIM-1042',
-      'SIM-1048',
-    ]);
-    expect(container.textContent).toContain(
-      'SIM-1048 registered with High priority and placed at position 4.',
-    );
+      container
+        .querySelector(`[aria-label="${STRINGS.prioritySimulation.boardLabel}"]`)
+        ?.querySelector('[data-grid-position="3"]')
+        ?.getAttribute('data-app-id'),
+    ).toBe('SIM-1045');
   });
 
   it('resets the sample priorities and clears the comparison', () => {
