@@ -9,6 +9,15 @@ class MockLoginRequest(BaseModel):
     student_ref: str = Field(default="STU-AISHA", min_length=3, max_length=40)
 
 
+class ChatbotMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+
+
+class ChatbotRequest(BaseModel):
+    messages: list[ChatbotMessage] = Field(min_length=1, max_length=12)
+
+
 class CreateRequestInput(BaseModel):
     raw_text: str = Field(min_length=20, max_length=2000)
     availability_blocks: list[AvailabilitySlotInput] | None = Field(default=None, max_length=15)

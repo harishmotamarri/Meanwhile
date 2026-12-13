@@ -44,6 +44,11 @@ export type SupportItemInput = Pick<
   'category' | 'title' | 'description' | 'contact_label' | 'contact_value' | 'is_urgent'
 > & { sort_order?: number };
 
+export interface ChatbotMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
 const AUTH_TOKEN_STORAGE_KEY = 'meanwhile.auth.token';
@@ -219,6 +224,17 @@ export const api = {
     }),
 
   getSupportItems: () => requestJson<{ items: SupportItem[] }>('/support-items'),
+
+  chatbotReply: (messages: ChatbotMessage[]) =>
+    requestJson<{
+      reply: string;
+      safety_triggered: boolean;
+      source?: 'groq' | 'local';
+      helplines?: Array<{ name: string; number: string }>;
+    }>('/chatbot', {
+      method: 'POST',
+      body: JSON.stringify({ messages }),
+    }),
 
   adviserSlots: () => requestJson<{ slots: ManagedSlot[] }>('/adviser/slots'),
 

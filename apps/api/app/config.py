@@ -34,6 +34,7 @@ class Settings:
     sn_pass: str
     sn_poll_seconds: int
     allowed_origins: list[str]
+    groq_chatbot_key: str = ""
 
 
 def load_settings() -> Settings:
@@ -60,4 +61,5 @@ def load_settings() -> Settings:
         sn_pass=os.getenv("SN_PASS", ""),
         sn_poll_seconds=int(os.getenv("SN_POLL_SECONDS", "10")),
         allowed_origins=[o.strip() for o in raw_origins.split(",") if o.strip()],
+        groq_chatbot_key=os.getenv("GROQ_CHATBOT", "").strip(),
     )

@@ -7,11 +7,16 @@ from app.config import load_settings
 
 
 def test_groq_defaults_to_live_when_api_key_is_configured() -> None:
-    with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}, clear=True):
+    with patch.dict(
+        os.environ,
+        {"GROQ_API_KEY": "test-key", "GROQ_CHATBOT": "chatbot-test-key"},
+        clear=True,
+    ):
         settings = load_settings()
 
     assert settings.groq_mode == "live"
     assert settings.groq_api_key == "test-key"
+    assert settings.groq_chatbot_key == "chatbot-test-key"
     assert settings.groq_model == "openai/gpt-oss-120b"
 
 

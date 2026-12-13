@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -16,6 +17,7 @@ from app.auth import create_hs256_jwt, verify_hs256_jwt
 from app.clock import VirtualClock
 from app.config import Settings, load_settings
 from app.intelligence import GroqUnavailableError
+from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.scheduler import run_scheduler_tick
 from app.schemas import (
     AdviserApproveWaitlistInput,
@@ -30,6 +32,7 @@ from app.schemas import (
     ApprovalRequestInput,
     AvailabilityUpdateInput,
     BriefUpdateInput,
+    ChatbotRequest,
     CheckinInput,
     ClockAdvanceInput,
     CreateRequestInput,
@@ -122,6 +125,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
+    def get_optional_current_user(
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any] | None:
+        if not authorization:
+            return None
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing_token")
+        try:
+            return verify_hs256_jwt(
+                authorization.removeprefix("Bearer ").strip(),
+                cfg.jwt_secret,
+                store.clock.now(),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
     def require_adviser_role(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         if claims.get("role") != "adviser":
             raise HTTPException(
@@ -148,6 +167,90 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sn_mode": store.sn.mode,
             "groq_mode": store.groq_mode,
             "timer_profile": store.clock.timer_profile,
+        }
+
+    @app.post("/api/chatbot")
+    async def chatbot_reply(
+        body: ChatbotRequest,
+        claims: dict[str, Any] | None = Depends(get_optional_current_user),
+    ) -> dict[str, Any]:
+        if body.messages[-1].role != "user":
+            raise HTTPException(status_code=422, detail="last_message_must_be_user")
+
+        user_messages = [message.content for message in body.messages if message.role == "user"]
+        if any(evaluate_safety(message).triggered for message in user_messages):
+            return {
+                "reply": (
+                    "I'm glad you reached out. If you are in immediate danger, call 112 now. "
+                    "You can also call Tele-MANAS at 14416 or 1800-891-4416. If you can, "
+                    "contact someone you trust and stay with them. I'm not an emergency service."
+                ),
+                "safety_triggered": True,
+                "helplines": URGENT_HELPLINES,
+            }
+
+        if (
+            not claims
+            or claims.get("role") != "student"
+            or claims.get("is_minor")
+            or not cfg.groq_chatbot_key
+        ):
+            return {
+                "reply": (
+                    "I'm here with you. What feels most important right now? If you would "
+                    "rather speak with a person, you can visit Support or Urgent Help."
+                ),
+                "safety_triggered": False,
+                "source": "local",
+            }
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a kind, calm support companion for university students who may be "
+                    "having a hard time. Listen without judgement, acknowledge feelings, and "
+                    "offer one small, practical next step or a gentle open question. Keep replies "
+                    "brief and plain. You are not a therapist or emergency service: do not "
+                    "diagnose, prescribe, promise confidentiality, or replace human support. "
+                    "Encourage reaching out to a trusted person or campus support when helpful. "
+                    "For immediate danger, clearly direct the student to call 112 in India or "
+                    "use the app's Urgent Help page."
+                ),
+            },
+            *[message.model_dump() for message in body.messages],
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=cfg.groq_timeout_seconds) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {cfg.groq_chatbot_key}"},
+                    json={
+                        "model": cfg.groq_model,
+                        "messages": messages,
+                        "temperature": 0.4,
+                        "max_tokens": 300,
+                    },
+                )
+                response.raise_for_status()
+                content = response.json()["choices"][0]["message"]["content"]
+                if not isinstance(content, str) or not content.strip():
+                    raise ValueError("empty_chatbot_response")
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            return {
+                "reply": (
+                    "I can't connect to the chat service right now, but I'm still here with you. "
+                    "What feels most important right now? If you need a person, the Support and "
+                    "Urgent Help pages are available."
+                ),
+                "safety_triggered": False,
+                "source": "local",
+            }
+
+        return {
+            "reply": content.strip(),
+            "safety_triggered": False,
+            "source": "groq",
         }
 
     @app.get("/api/auth/profiles")

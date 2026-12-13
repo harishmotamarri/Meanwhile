@@ -3,6 +3,7 @@ import { SlotOfferModal } from './components/SlotOfferModal';
 import { CheckinPromptModal } from './components/CheckinPromptModal';
 import { KineticGrid } from './components/ui/kinetic-grid';
 import { TopBar, type AppRoute } from './components/TopBar';
+import { WellbeingChatbot } from './components/WellbeingChatbot';
 import { usePolling } from './hooks/usePolling';
 import { ApiError, api, getAuthToken, setAuthToken } from './lib/api';
 import { createEmptyAvailabilityGrid, type AvailabilityCell } from './lib/availability';
@@ -531,6 +532,8 @@ export default function App() {
           />
         )}
       </main>
+
+      <WellbeingChatbot key={user?.id ?? 'anonymous'} onNavigate={navigate} />
 
       {user && !isAdviser && activeOffer && route !== '/urgent' && (
         <SlotOfferModal
