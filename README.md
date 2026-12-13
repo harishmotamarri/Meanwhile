@@ -112,6 +112,12 @@ The non-negotiable design rules live in [CLAUDE.md](CLAUDE.md); the product spec
 | **ServiceNow bridge** | A mock-first adapter plus a live Table API client for scoped `u_mw_*` tables, with an importable specification, business rules and UI actions in [`servicenow/`](servicenow). |
 | **Tamper-evident audit** | Append-only SHA-256 hash chain with a verification endpoint. Forbidden keys (raw text, notes, tokens, secrets) are stripped before hashing. |
 | **Accessible UI** | Skip link, keyboard-reachable navigation, `prefers-reduced-motion` support and plain, non-clinical wording. |
+| **Conversational intake follow-ups** | Context-aware follow-up questions (up to 5, single-choice or short-text, skippable and editable) in Need Support (`followup.py`, `IntakePage.tsx`). Complete initial message + Q&A context is passed to the final LLM split and insights. |
+| **Dynamic student prioritization** | Internal `1–100` priority scoring (`prioritization.py`) factoring request risk, language cues, check-in trends, open tasks and SLA deadlines, exposed to advisers as non-numeric `priority_tier` and `priority_signals` with automatic and manual refresh while preserving Critical P1 precedence. |
+| **Intake availability & adviser slot offers** | Optional `Asia/Kolkata` availability and scheduling notes captured during intake, shared with advisers only after consent, with overlapping-availability matching, conflict checks (`409 slot_conflict`) and adviser-initiated slot offers requiring explicit student confirmation. |
+| **4-tab Adviser Workspace** | Organized into **Overview**, **Work Queue**, **Calendar & Availability** (daily/weekly/monthly views) and **Resources & Settings**, preserving task selection and unsaved notes across tabs. |
+| **Automatic adviser assignment** | Independent ownership module (`assignment.py`) supporting least-loaded, round-robin, relationship-aware suggestions, adviser calendar capacity, manual reassignment with history, and duty-team Critical P1 visibility without altering priority order. |
+| **AI Support Assistant & threshold routing** | Adviser-configurable `1–100` threshold (`ai_support.py`, `AiSupportChat.tsx`) recommending AI chat below threshold and Human Adviser at or above threshold, with explicit pathway choice in the approval popup, persistent **Request Human Support** escalation, and strict domain/topic-relevance validation (`allowed`, `clarification_required`, `blocked`, `safety_escalation`). |
 
 ---
 
@@ -281,6 +287,10 @@ Meanwhile/
 │   │   │   ├── safety.py         # Fixed crisis patterns and helplines
 │   │   │   ├── splitter.py       # Need splitting, department-draft sanitising
 │   │   │   ├── intelligence.py   # Local analysis + optional Groq labelling
+│   │   │   ├── followup.py       # Conversational intake follow-up generation & context builder
+│   │   │   ├── prioritization.py # Internal 1-100 dynamic priority scoring & tier signals
+│   │   │   ├── assignment.py     # Independent least-loaded / round-robin ownership & workload
+│   │   │   ├── ai_support.py     # Domain-restricted AI Support Assistant & topic validator
 │   │   │   ├── store.py          # In-memory domain store and business rules
 │   │   │   ├── scheduler.py      # Offer expiry, reminders, briefs, SLA escalation
 │   │   │   ├── sn_adapter.py     # ServiceNow adapter (mock / live)
@@ -295,7 +305,7 @@ Meanwhile/
 │       │   ├── pages/            # Home, Intake, Consent, Availability, Check-in, Brief,
 │       │   │                     # Support, Urgent help, Withdraw, Auth, Adviser workspace
 │       │   ├── components/       # TopBar, SlotOfferModal, CheckinPromptModal, intelligence UI,
-│       │   │                     # AdviserResourceAdmin, ui/kinetic-grid
+│       │   │                     # AiSupportChat, AdviserResourceAdmin, adviser/* tabs, ui/kinetic-grid
 │       │   ├── lib/              # api client, availability, countdown, limits, time
 │       │   ├── hooks/usePolling.ts
 │       │   ├── data/urgentHelp.ts  # Bundled helplines (no network)
@@ -304,7 +314,7 @@ Meanwhile/
 │       │   └── __tests__/        # Vitest unit tests
 │       ├── package.json
 │       └── vite.config.ts
-├── db/migrations/                # 001–009 Postgres/Supabase SQL (not connected to the API)
+├── db/migrations/                # 001–011 Postgres/Supabase SQL (not connected to the API)
 ├── servicenow/                   # Update-set spec, tables/ACLs, business rules, UI actions
 └── docs/                         # SPEC, architecture, DPDP notes, demo script, Vercel guide
 ```
@@ -380,7 +390,8 @@ make install
 003_rls.sql                         004_seed.sql (intentionally empty of data)
 005_adviser_workflow.sql            006_adviser_resource_management.sql
 007_runtime_persistence_fields.sql  008_offer_notifications.sql
-009_withdraw_waitlist.sql
+009_withdraw_waitlist.sql           010_intake_clarification.sql
+011_ai_support_assistant.sql
 ```
 
 The application does not run migrations. The row-level-security policies in `003`, `005` and `006` call `auth.uid()`, so they expect Supabase Auth.
@@ -565,6 +576,16 @@ cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm ru
 | `GET` / `PUT` | `/api/briefs/{brief_id}` | Read, or edit the draft (`{"draft_text": "5–500 chars"}`) |
 | `POST` | `/api/briefs/{brief_id}/approve` | Approve and deliver the brief |
 | `POST` | `/api/briefs/{brief_id}/withhold` | Withhold the brief |
+| `POST` | `/api/intake/clarify/start` | Start conversational intake follow-up questions (runs safety rules first) |
+| `POST` | `/api/intake/clarify/{session_id}/step` | Submit, skip or edit follow-up answers and advance clarification |
+| `GET` | `/api/intake/clarify/{session_id}` | Resume an existing clarification session |
+| `POST` | `/api/requests/{request_id}/pathway` | Record explicit student pathway choice (`ai_support` or `human_adviser`) |
+| `GET` | `/api/requests/{request_id}/available-slots` | List open slots matching the student's availability |
+| `POST` | `/api/ai-support/conversations` | Start or resume an AI Support Assistant conversation |
+| `GET` | `/api/ai-support/conversations/{conversation_id}` | Read own AI Support conversation |
+| `POST` | `/api/ai-support/conversations/{conversation_id}/messages` | Send a message (safety check + topic-relevance gate + Groq reply) |
+| `POST` | `/api/ai-support/conversations/{conversation_id}/end` | End an active AI Support conversation |
+| `POST` | `/api/ai-support/conversations/{conversation_id}/escalate` | Escalate from AI Support to the human adviser/waitlist workflow |
 
 ### Wellbeing Adviser (`role = adviser`)
 
@@ -581,6 +602,16 @@ cd apps/web && npm ci && npm run lint && npm run typecheck && npm test && npm ru
 | `PUT` / `DELETE` | `/api/adviser/slots/{slot_id}` | Edit or delete a slot (`409 slot_not_editable` if held or booked) |
 | `POST` | `/api/adviser/support-items` | Create a support item |
 | `PUT` / `DELETE` | `/api/adviser/support-items/{item_id}` | Edit or delete a support item |
+| `POST` | `/api/adviser/priorities/refresh` | Recalculate internal priority scores across all eligible students and reorder the queue |
+| `GET` | `/api/adviser/availability-overview` | Eligible student preferences, overlapping blocks, slot statuses and offer confirmations |
+| `POST` | `/api/adviser/slots/{slot_id}/offer` | Hold an open/released slot and offer it to a waiting student for confirmation |
+| `GET` | `/api/adviser/workloads` | Read-only duty-team workload metrics and adviser calendar availability |
+| `PUT` | `/api/adviser/calendars/{adviser_ref}` | Update adviser assignment availability, working blocks and concurrent capacity |
+| `POST` | `/api/adviser/tasks/auto-assign` | Assign unassigned open tasks (`least_loaded` or `round_robin`) without altering priority |
+| `POST` | `/api/adviser/tasks/{task_id}/reassign` | Manually reassign task ownership while preserving priority, SLA and assignment history |
+| `GET` | `/api/adviser/ai-support/config` | Current AI threshold, update history and AI conversation overview |
+| `PUT` | `/api/adviser/ai-support/threshold` | Update the `1–100` AI support eligibility threshold |
+| `GET` | `/api/adviser/ai-support/conversations/{conversation_id}` | Inspect a student AI conversation (requires approved wellbeing consent) |
 
 ### Demo console (`DEMO_MODE=true`; `X-Demo-Key` when `DEMO_KEY` is set)
 
@@ -753,6 +784,8 @@ curl -s -X POST http://localhost:8000/api/auth/mock-login \
 | `007_runtime_persistence_fields.sql` | `request_shares.send_to_servicenow`, `adviser_tasks.sn_record_number` |
 | `008_offer_notifications.sql` | Triggers that notify on new and accepted offers |
 | `009_withdraw_waitlist.sql` | `withdraw_waitlist` RPC (atomic withdrawal and offer cascade) |
+| `010_intake_clarification.sql` | Adds `clarification_json` to `requests` for storing intake Q&A |
+| `011_ai_support_assistant.sql` | `ai_support_settings`, pathway columns on `requests`, `ai_support_conversations`, `ai_support_messages` |
 
 Note: the SQL `waitlist_entries.tier` column defaults to `2` and nothing in the migrations updates it. The `create_offer` RPC computes the tier from `worse_flag` and `adviser_priority` instead.
 
@@ -918,6 +951,7 @@ Standalone tables not shown above: `sn_sync_cursor` and `virtual_clock_state`. P
 | `STU-ROHAN`, `STU-MEERA`, `STU-PRIYA`, `STU-DEV`, `STU-ANANYA`, `STU-ZOYA`, `STU-ADITHYASAI` | student | Varied waitlist states and availability |
 | `STU-KABIR` | student | Seeded with `is_minor = true` |
 | `ADV-MEERA-S` | adviser | Wellbeing Adviser |
+| `ADV-ARJUN-K`, `ADV-SNEHA-R` | adviser | Additional duty-team advisers for workload balancing and reassignment |
 
 ### Login flow
 
@@ -1054,12 +1088,18 @@ Caching, response compression, server-side pagination and background job queues 
 | `tests/test_fastapi_parity.py` | End-to-end HTTP tests with `TestClient`: auth profiles, adviser slots and support items, demo seeding and priority, startup journeys, live-Groq failure reporting |
 | `tests/test_intelligence.py` | Crisis phrases skip Groq, label filtering, invalid-response handling, safe error messages, deteriorating-trend priority |
 | `tests/test_config.py` | Groq mode defaults |
+| `tests/test_prioritization.py` | Dynamic `1–100` priority scoring, check-in transitions, task resolution, Critical P1 protection, manual/auto refresh, non-exposure of scores |
+| `tests/test_availability_workflow.py` | Intake availability capture, consent gating, overlaps, slot conflicts, adviser slot offers, student accept/decline/expiry cascade |
+| `tests/test_assignment_preserves_priority.py` | Least-loaded & round-robin assignment, calendar updates, manual reassignment, duty-team P1 visibility and global queue invariance |
+| `tests/test_followup_intake.py` | Follow-up question generation, deduplication, 5-question cap, skip/edit, full-context LLM input, safety triggers and idempotency |
+| `tests/test_ai_support.py` | AI threshold config & auth, boundary routing, pathway choice, chat ownership/privacy, human escalation and Groq failure fallback |
+| `tests/test_ai_topic_restriction.py` | Domain-restricted AI chat validation (`allowed`, `blocked`, `clarification_required`, `safety_escalation`) |
 
-`pytest` is configured with `asyncio_mode = "auto"`. Last verified run: **23 passed**.
+`pytest` is configured with `asyncio_mode = "auto"`. Last verified run: **65 passed**.
 
 ### Frontend (Vitest)
 
-Unit tests in `apps/web/src/__tests__` cover availability grid helpers, countdown, character limits, IST formatting and polling activation. Last verified run: **8 passed**. `@testing-library/react` is installed, but no component tests exist yet.
+Unit and component tests in `apps/web/src/__tests__` cover availability grid helpers, countdown, character limits, IST formatting, polling activation, application tracker and wellbeing chatbot. Last verified run: **7 files, 11 passed**.
 
 ### Commands
 
