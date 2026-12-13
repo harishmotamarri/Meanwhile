@@ -1,5 +1,5 @@
 import { ArrowDownUp, RotateCcw } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { STRINGS } from '../strings/en';
 
 type SimulatedPriority = 'Critical' | 'High' | 'Medium' | 'Low';
@@ -60,7 +60,9 @@ function cloneSampleApplications(): SimulatedApplication[] {
 export function PrioritySimulation() {
   const [applications, setApplications] = useState(cloneSampleApplications);
   const [comparison, setComparison] = useState<PriorityComparison | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
   const orderedApplications = useMemo(() => sortApplications(applications), [applications]);
+  const applicationsRef = useRef(applications);
   const boardElements = useRef(new Map<string, HTMLLIElement>());
   const previousPositions = useRef(new Map<string, { top: number; left: number }>());
   const activeAnimations = useRef(new Map<string, Animation>());
@@ -115,24 +117,17 @@ export function PrioritySimulation() {
     previousPositions.current = currentPositions;
   }, [orderedApplications]);
 
-  useEffect(
-    () => () => {
-      for (const animation of activeAnimations.current.values()) {
-        animation.cancel();
-      }
-    },
-    [],
-  );
-
-  const changePriority = (applicationId: string, newPriority: SimulatedPriority) => {
-    const application = applications.find((item) => item.id === applicationId);
+  const changePriority = useCallback((applicationId: string, newPriority: SimulatedPriority) => {
+    const currentApplications = applicationsRef.current;
+    const application = currentApplications.find((item) => item.id === applicationId);
     if (!application || application.priority === newPriority) return;
 
-    const before = orderedApplications;
-    const updatedApplications = applications.map((item) =>
+    const before = sortApplications(currentApplications);
+    const updatedApplications = currentApplications.map((item) =>
       item.id === applicationId ? { ...item, priority: newPriority } : item,
     );
     const after = sortApplications(updatedApplications);
+    applicationsRef.current = updatedApplications;
     setApplications(updatedApplications);
     setComparison({
       before,
@@ -143,11 +138,39 @@ export function PrioritySimulation() {
       oldPriority: application.priority,
       newPriority,
     });
-  };
+  }, []);
+
+  const randomizePriority = useCallback(() => {
+    const currentApplications = applicationsRef.current;
+    if (currentApplications.length === 0) return;
+    const application =
+      currentApplications[Math.floor(Math.random() * currentApplications.length)];
+    const nextPriorities = PRIORITIES.filter((priority) => priority !== application.priority);
+    const priority = nextPriorities[Math.floor(Math.random() * nextPriorities.length)];
+    changePriority(application.id, priority);
+  }, [changePriority]);
+
+  useEffect(() => {
+    if (!isRunning) return undefined;
+    const intervalId = window.setInterval(randomizePriority, 1800);
+    return () => window.clearInterval(intervalId);
+  }, [isRunning, randomizePriority]);
+
+  useEffect(
+    () => () => {
+      for (const animation of activeAnimations.current.values()) {
+        animation.cancel();
+      }
+    },
+    [],
+  );
 
   const resetSimulation = () => {
-    setApplications(cloneSampleApplications());
+    const sampleApplications = cloneSampleApplications();
+    applicationsRef.current = sampleApplications;
+    setApplications(sampleApplications);
     setComparison(null);
+    setIsRunning(false);
   };
 
   return (
@@ -193,6 +216,29 @@ export function PrioritySimulation() {
               <span className="h-2.5 w-2.5 rounded-full bg-[#1a6354]" aria-hidden="true" />
               {STRINGS.prioritySimulation.activeMarkerLabel}
             </span>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={randomizePriority}
+              className="min-h-[40px] rounded-lg border border-[#cbd6d1] bg-white px-3 py-2 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            >
+              {STRINGS.prioritySimulation.randomChangeButton}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsRunning((running) => !running)}
+              className="min-h-[40px] rounded-lg bg-[#1a6354] px-3 py-2 text-xs font-semibold text-white hover:bg-[#144f43] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            >
+              {isRunning
+                ? STRINGS.prioritySimulation.pauseButton
+                : STRINGS.prioritySimulation.runButton}
+            </button>
+            {isRunning && (
+              <span role="status" className="text-xs font-medium text-[#164b3e]">
+                {STRINGS.prioritySimulation.runningLabel}
+              </span>
+            )}
           </div>
           <div
             role="group"
@@ -250,26 +296,11 @@ export function PrioritySimulation() {
                   <p className="mt-0.5 w-full truncate font-mono-num text-[8px] leading-tight text-[#52655e]">
                     {application.id} · {application.waitingDays}d
                   </p>
-                  <label className="mt-1 w-full">
-                    <span className="sr-only">
-                      {STRINGS.prioritySimulation.priorityForLabel} {application.id} (
-                      {application.name})
-                    </span>
-                    <select
-                      aria-label={`${STRINGS.prioritySimulation.priorityForLabel} ${application.id} (${application.name})`}
-                      value={application.priority}
-                      onChange={(event) =>
-                        changePriority(application.id, event.target.value as SimulatedPriority)
-                      }
-                      className={`min-h-[28px] w-full rounded-md border px-1 text-[9px] font-bold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1a6354] ${PRIORITY_STYLES[application.priority]}`}
-                    >
-                      {PRIORITIES.map((priority) => (
-                        <option key={priority} value={priority}>
-                          {priority}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <span
+                    className={`mt-1 max-w-full truncate rounded-full border px-1.5 py-0.5 text-[8px] font-bold ${PRIORITY_STYLES[application.priority]}`}
+                  >
+                    {application.priority}
+                  </span>
                 </li>
               ))}
             </ol>

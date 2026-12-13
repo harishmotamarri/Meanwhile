@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrioritySimulation } from '../components/PrioritySimulation';
 import { STRINGS } from '../strings/en';
 
@@ -22,24 +22,20 @@ describe('PrioritySimulation', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   const renderSimulation = () => {
     act(() => root.render(<PrioritySimulation />));
   };
 
-  const changePriority = (applicationId: string, priority: string) => {
-    const select = container.querySelector<HTMLSelectElement>(
-      `select[aria-label^="${STRINGS.prioritySimulation.priorityForLabel} ${applicationId}"]`,
+  const clickButton = (label: string) => {
+    const button = [...container.querySelectorAll('button')].find((item) =>
+      item.textContent?.includes(label),
     );
-    if (!select) throw new Error(`Priority selector not found for ${applicationId}`);
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(
-        select,
-        priority,
-      );
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    if (!button) throw new Error(`Button not found: ${label}`);
+    act(() => button.click());
   };
 
   const appIdsInList = (label: string) =>
@@ -57,6 +53,7 @@ describe('PrioritySimulation', () => {
     expect(container.textContent).toContain('SIM-1041');
     expect(container.textContent).toContain('28d');
     expect(container.textContent).toContain('High');
+    expect(container.querySelector('select')).toBeNull();
     expect(container.querySelectorAll('[data-queue-dot]')).toHaveLength(6);
     expect(
       container
@@ -76,7 +73,10 @@ describe('PrioritySimulation', () => {
 
   it('reorders by priority, retains FIFO among ties, and compares the before and after queues', () => {
     renderSimulation();
-    changePriority('SIM-1045', 'High');
+    vi.spyOn(Math, 'random')
+      .mockReturnValueOnce(0.75)
+      .mockReturnValueOnce(0.4);
+    clickButton(STRINGS.prioritySimulation.randomChangeButton);
 
     expect(appIdsInList(STRINGS.prioritySimulation.currentQueueLabel)).toEqual([
       'SIM-1041',
@@ -105,7 +105,10 @@ describe('PrioritySimulation', () => {
 
   it('resets the sample priorities and clears the comparison', () => {
     renderSimulation();
-    changePriority('SIM-1045', 'Critical');
+    vi.spyOn(Math, 'random')
+      .mockReturnValueOnce(0.75)
+      .mockReturnValueOnce(0);
+    clickButton(STRINGS.prioritySimulation.randomChangeButton);
     const resetButton = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.includes(STRINGS.prioritySimulation.resetButton),
     );
@@ -116,9 +119,33 @@ describe('PrioritySimulation', () => {
     expect(
       container.querySelector(`[aria-label="${STRINGS.prioritySimulation.beforeLabel}"]`),
     ).toBeNull();
-    const select = container.querySelector<HTMLSelectElement>(
-      `select[aria-label^="${STRINGS.prioritySimulation.priorityForLabel} SIM-1045"]`,
+    expect(
+      container
+        .querySelector(`[aria-label="${STRINGS.prioritySimulation.currentQueueLabel}"]`)
+        ?.querySelector('[data-app-id="SIM-1045"]')
+        ?.textContent,
+    ).toContain('Low');
+  });
+
+  it('automatically changes priorities while running and stops when paused', () => {
+    vi.useFakeTimers();
+    let randomCall = 0;
+    vi.spyOn(Math, 'random').mockImplementation(() => {
+      randomCall += 1;
+      if (randomCall === 1) return 0.75;
+      if (randomCall === 2) return 0.4;
+      return 0.5;
+    });
+    renderSimulation();
+    clickButton(STRINGS.prioritySimulation.runButton);
+    act(() => vi.advanceTimersByTime(1800));
+
+    expect(container.textContent).toContain(
+      'Priya Iyer (SIM-1045) moved from position 5 (Low) to position 3 (High).',
     );
-    expect(select?.value).toBe('Low');
+    clickButton(STRINGS.prioritySimulation.pauseButton);
+    const callCountWhenPaused = randomCall;
+    act(() => vi.advanceTimersByTime(3600));
+    expect(randomCall).toBe(callCountWhenPaused);
   });
 });

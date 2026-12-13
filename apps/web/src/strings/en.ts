@@ -341,20 +341,22 @@ export const STRINGS = {
   prioritySimulation: {
     heading: 'Waiting list priority simulation',
     subheading:
-      'Practice how a Wellbeing Adviser priority change affects the waiting order using fictional applications.',
+      'Practice how random, simulated priority changes affect the waiting order using fictional student profiles.',
     modeLabel: 'Simulation mode · sample data only',
     safetyNote:
-      'This is a local simulation. Changing priorities here never updates real student applications or the live waiting list.',
+      'This simulation uses sample data only. Random priority changes never update real student applications or the live waiting list.',
     currentQueueLabel: 'Current simulated waiting list',
     visualBoardHeading: 'Priority movement board',
     visualBoardDescription:
-      'Change priority inside a student tile. Green markers take a randomized path to their new queue position.',
+      'Use a one-off random change or run the simulation to watch green student markers move.',
     boardLabel: 'Simulated queue position board',
     activeMarkerLabel: 'Student application',
     positionLabel: 'Position',
-    priorityLabel: 'Priority',
-    priorityForLabel: 'Priority for',
     daysWaitingLabel: 'days waiting',
+    randomChangeButton: 'Random priority change',
+    runButton: 'Run simulation',
+    pauseButton: 'Pause simulation',
+    runningLabel: 'Simulation running · changing every 1.8 seconds',
     fifoNote:
       'Final order is Critical → High → Medium → Low. Equal priorities stay FIFO; only the green marker path is randomized.',
     resetButton: 'Reset simulation',
