@@ -147,7 +147,6 @@ export function AdviserResourceAdmin({ onSlotChanged }: AdviserResourceAdminProp
     <section aria-labelledby="resource-admin-heading" className="space-y-5">
       <div>
         <h2 id="resource-admin-heading" className="text-xl font-bold text-[#132620]">Schedules & support directory</h2>
-        <p className="mt-1 text-sm text-[#52655e]">Manage records stored in the configured Supabase project. Booked or held slots cannot be edited or deleted.</p>
       </div>
       {notice && <p role="status" className="rounded-lg border border-[#d8e5df] bg-[#f3f8f6] p-3 text-sm text-[#164b3e]">{notice}</p>}
       {error && <p role="alert" className="rounded-lg bg-[#fef2f2] p-3 text-sm text-[#991b1b]">{error}</p>}
@@ -183,7 +182,7 @@ export function AdviserResourceAdmin({ onSlotChanged }: AdviserResourceAdminProp
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-[#52655e]">No overlapping student availability preferences recorded yet.</p>
+                <p className="text-xs text-[#52655e]">No overlapping availability yet.</p>
               )}
               {overview.students.length > 0 && (
                 <ul className="divide-y divide-[#e1e6e3] text-xs">
@@ -328,7 +327,7 @@ export function AdviserResourceAdmin({ onSlotChanged }: AdviserResourceAdminProp
                   </li>
                 );
               })}
-              {slots.length === 0 && <li className="py-3 text-sm text-[#52655e]">No schedule records are configured.</li>}
+              {slots.length === 0 && <li className="py-3 text-sm text-[#52655e]">No schedule slots.</li>}
             </ul>
           </div>
           <div className="space-y-4 rounded-xl border border-[#e1e6e3] bg-white p-4">
@@ -354,7 +353,7 @@ export function AdviserResourceAdmin({ onSlotChanged }: AdviserResourceAdminProp
                   <span className="flex gap-2"><button className={buttonClass} onClick={() => beginSupportEdit(item)}>Edit</button><button className={buttonClass} onClick={() => void api.adviserDeleteSupportItem(item.id).then(refresh).catch((err) => setError((err as Error).message))}>Delete</button></span>
                 </li>
               ))}
-              {items.length === 0 && <li className="py-3 text-sm text-[#52655e]">No support directory records are configured.</li>}
+              {items.length === 0 && <li className="py-3 text-sm text-[#52655e]">No support directory entries.</li>}
             </ul>
           </div>
         </div>

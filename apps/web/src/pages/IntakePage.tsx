@@ -215,9 +215,6 @@ export function IntakePage({
               {STRINGS.demoFlow.intakeHint}
             </p>
           )}
-          <p className="mt-3 rounded-lg border border-[#d8e5e0] bg-[#f3f8f6] px-4 py-3 text-xs leading-relaxed text-[#52655e]">
-            {STRINGS.intake.analysisNotice}
-          </p>
         </div>
 
         {stage === 'compose' && (

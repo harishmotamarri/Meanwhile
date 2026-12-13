@@ -1,5 +1,5 @@
-import { Lock, ShieldCheck, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Bot, Lock, ShieldCheck, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { AiSupportChat } from '../components/AiSupportChat';
 import { IntelligenceDialog } from '../components/IntelligenceDialog';
 import { api, type ManagedSlot } from '../lib/api';
@@ -9,7 +9,6 @@ import { STRINGS } from '../strings/en';
 import type {
   AiSupportConversation,
   IntelligenceResult,
-  PathwayRecommendation,
   RequestShare,
 } from '../types';
 
@@ -17,10 +16,7 @@ interface ConsentPageProps {
   requestId: string;
   shares: RequestShare[];
   intelligence?: IntelligenceResult;
-  pathwayRecommendation?: PathwayRecommendation;
   availableSlots?: ManagedSlot[];
-  selectedPathway?: 'ai_support' | 'human_adviser' | null;
-  onSelectPathway?: (pathway: 'ai_support' | 'human_adviser') => Promise<void>;
   onSafetyTriggered?: () => void;
   onRefreshStudentState?: () => Promise<void>;
   showIntelligencePopup: boolean;
@@ -39,10 +35,7 @@ export function ConsentPage({
   requestId,
   shares,
   intelligence,
-  pathwayRecommendation,
   availableSlots = [],
-  selectedPathway,
-  onSelectPathway,
   onSafetyTriggered,
   onRefreshStudentState,
   showIntelligencePopup,
@@ -69,21 +62,46 @@ export function ConsentPage({
   });
   const [busy, setBusy] = useState(false);
   const [aiConversation, setAiConversation] = useState<AiSupportConversation | null>(null);
+  const [startingAiChat, setStartingAiChat] = useState(false);
+  const [aiChatError, setAiChatError] = useState<string | null>(null);
   const [escalationNotice, setEscalationNotice] = useState<string | null>(null);
   const [humanSlots, setHumanSlots] = useState<ManagedSlot[]>(availableSlots);
+  const aiChatContainerRef = useRef<HTMLDivElement>(null);
 
-  const handleChoosePathway = async (pathway: 'ai_support' | 'human_adviser') => {
-    setEscalationNotice(null);
-    if (onSelectPathway) {
-      await onSelectPathway(pathway);
+  const handleOpenAiAnalysisChat = async () => {
+    if (startingAiChat) return;
+    if (aiConversation) {
+      aiChatContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      return;
     }
-    if (pathway === 'ai_support') {
+    setStartingAiChat(true);
+    setAiChatError(null);
+    setEscalationNotice(null);
+    try {
       const conv = await api.startAiSupportConversation(requestId);
       setAiConversation(conv);
       onCloseIntelligencePopup();
-    } else {
+      requestAnimationFrame(() => {
+        aiChatContainerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
+    } catch (err) {
       onCloseIntelligencePopup();
+      setAiChatError(
+        err instanceof Error ? err.message : STRINGS.intelligence.aiAnalysisError,
+      );
+    } finally {
+      setStartingAiChat(false);
     }
+  };
+
+  const handleSelectHumanAnalysis = async () => {
+    setEscalationNotice(null);
+    try {
+      await api.selectRequestPathway(requestId, 'human_adviser');
+    } catch {
+      // Keep consent flow open even if pathway sync fails
+    }
+    onCloseIntelligencePopup();
   };
 
   const isEditableShare = (s: RequestShare) =>
@@ -120,49 +138,70 @@ export function ConsentPage({
         <p className="mt-2 max-w-prose text-sm leading-relaxed text-[#52655e]">
           {STRINGS.consent.subheading}
         </p>
-        {intelligence && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {intelligence && (
+            <button
+              type="button"
+              onClick={onOpenIntelligencePopup}
+              className="min-h-[40px] rounded-lg border border-[#d8e5e0] bg-white px-4 py-2 text-xs font-semibold text-[#1a6354] hover:bg-[#f3f8f6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            >
+              {STRINGS.intelligence.reopenAnalysis}
+            </button>
+          )}
           <button
             type="button"
-            onClick={onOpenIntelligencePopup}
-            className="mt-3 min-h-[40px] rounded-lg border border-[#d8e5e0] bg-white px-4 py-2 text-xs font-semibold text-[#1a6354] hover:bg-[#f3f8f6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+            disabled={startingAiChat}
+            onClick={() => void handleOpenAiAnalysisChat()}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1a6354] px-4 py-2 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
           >
-            {STRINGS.intelligence.reopenAnalysis}
+            <Bot className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {startingAiChat
+                ? STRINGS.intelligence.openingAiAnalysis
+                : STRINGS.intelligence.checkAiAnalysis}
+            </span>
           </button>
+        </div>
+        {aiChatError && (
+          <p role="alert" className="mt-2 text-xs text-[#991b1b]">
+            {aiChatError}
+          </p>
         )}
       </div>
 
       {intelligence && showIntelligencePopup && (
         <IntelligenceDialog
           result={intelligence}
-          pathwayRecommendation={pathwayRecommendation}
-          availableSlots={humanSlots}
-          selectedPathway={selectedPathway}
-          onSelectPathway={handleChoosePathway}
+          busy={startingAiChat}
+          onSelectAiAnalysis={() => void handleOpenAiAnalysisChat()}
+          onSelectHumanAnalysis={() => void handleSelectHumanAnalysis()}
           onClose={onCloseIntelligencePopup}
         />
       )}
 
       {aiConversation && (
-        <AiSupportChat
-          initialConversation={aiConversation}
-          onSafetyTriggered={() => onSafetyTriggered?.()}
-          onEscalatedToHuman={(slots, waitlistStatus) => {
-            setHumanSlots(slots);
-            setEscalationNotice(
-              `Switched to Human Adviser support (waitlist: ${waitlistStatus}). ${
-                slots.length > 0
-                  ? `${slots.length} open slot(s) are available.`
-                  : 'You are connected to the waiting list.'
-              } Review and approve your consent shares below.`,
-            );
-            void onRefreshStudentState?.();
-          }}
-          onEnded={() => {
-            setEscalationNotice(
-              'AI conversation ended. You can approve your consent shares below to connect with a human adviser.',
-            );
-          }}
-        />
+        <div ref={aiChatContainerRef}>
+          <AiSupportChat
+            initialConversation={aiConversation}
+            onSafetyTriggered={() => onSafetyTriggered?.()}
+            onEscalatedToHuman={(slots, waitlistStatus) => {
+              setHumanSlots(slots);
+              setEscalationNotice(
+                `Switched to Human Adviser support (waitlist: ${waitlistStatus}). ${
+                  slots.length > 0
+                    ? `${slots.length} open slot(s) are available.`
+                    : 'You are connected to the waiting list.'
+                } Review and approve your consent shares below.`,
+              );
+              void onRefreshStudentState?.();
+            }}
+            onEnded={() => {
+              setEscalationNotice(
+                'AI conversation ended. You can approve your consent shares below to connect with a human adviser.',
+              );
+            }}
+          />
+        </div>
       )}
 
       {escalationNotice && (

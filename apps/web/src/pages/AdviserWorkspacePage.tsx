@@ -290,8 +290,6 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
             <span className="font-semibold text-[#132620]">{user.display_name}</span>
             <span aria-hidden="true"> · </span>
             <span className="font-mono-num">{user.student_ref}</span>
-            <span aria-hidden="true"> · </span>
-            <span>{STRINGS.adviserPortal.roleTag}</span>
           </p>
         </div>
 

@@ -182,8 +182,7 @@ export function AdviserCalendarTab({
 
         {filteredSlots.length === 0 ? (
           <p className="py-4 text-xs text-[#52655e]">
-            No appointments or open slots fall within this {viewMode} window. Switch view or create
-            a slot in Resources &amp; Settings.
+            No slots in this {viewMode} window.
           </p>
         ) : (
           <ul className="divide-y divide-[#e1e6e3]">
@@ -303,11 +302,6 @@ export function AdviserCalendarTab({
             )}
           </div>
 
-          <p className="text-xs text-[#52655e]">
-            Toggle blocks where you are available or unavailable (IST). Calendar changes never affect
-            task priority.
-          </p>
-
           {myWorkload && (
             <div className="space-y-2 pt-1">
               <div className="grid grid-cols-6 gap-1.5 text-[11px] font-semibold text-[#52655e]">
@@ -369,7 +363,7 @@ export function AdviserCalendarTab({
           </div>
 
           {offers.length === 0 ? (
-            <p className="text-xs text-[#52655e]">No appointment slot offers recorded yet.</p>
+            <p className="text-xs text-[#52655e]">No slot offers yet.</p>
           ) : (
             <ul className="divide-y divide-[#e1e6e3] text-xs">
               {offers.slice(0, 8).map((offer) => (

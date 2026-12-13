@@ -192,10 +192,9 @@ export function AdviserWorkQueueTab({
       {workloads && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e1e6e3] bg-white px-4 py-3">
           <div className="text-xs text-[#52655e]">
-            <span className="font-semibold text-[#132620]">Automatic assignment:</span>{' '}
-            <span>
-              Balances unassigned open tasks ({workloads.unassigned_open_tasks}) after global
-              priority ranking.
+            <span className="font-semibold text-[#132620]">Unassigned open tasks:</span>{' '}
+            <span className="font-mono-num font-semibold text-[#132620]">
+              {workloads.unassigned_open_tasks}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -304,7 +303,6 @@ export function AdviserWorkQueueTab({
               <h2 className="text-xs font-bold text-[#132620]">
                 {STRINGS.adviserPortal.queueHeading}
               </h2>
-              <span className="text-[11px] text-[#52655e]">{STRINGS.adviserPortal.sortHint}</span>
             </div>
 
             {loading ? (
@@ -320,7 +318,6 @@ export function AdviserWorkQueueTab({
                     ? STRINGS.adviserPortal.emptyQueueFiltered
                     : STRINGS.adviserPortal.emptyQueueTitle}
                 </p>
-                <p className="mt-1 text-xs text-[#52655e]">{STRINGS.demo.adviserEmptyQueue}</p>
                 {(activeFilter !== 'all_open' || searchQuery.trim()) && (
                   <button
                     type="button"
@@ -500,28 +497,15 @@ export function AdviserWorkQueueTab({
                     {selectedTask.category === 'critical_alert' && (
                       <div
                         role="status"
-                        className="rounded-lg border border-[#fecaca] bg-[#fef2f2] p-3.5"
+                        className="flex items-center gap-2.5 rounded-lg border border-[#fecaca] bg-[#fef2f2] p-3.5"
                       >
-                        <div className="flex items-start gap-2.5">
-                          <AlertTriangle
-                            className="mt-0.5 h-4 w-4 shrink-0 text-[#991b1b]"
-                            aria-hidden="true"
-                          />
-                          <div>
-                            <p className="text-xs font-bold text-[#991b1b]">
-                              {STRINGS.adviserPortal.urgentProtocolHeading}
-                            </p>
-                            <p className="mt-1 text-xs leading-relaxed text-[#7f1d1d]">
-                              {STRINGS.adviserPortal.urgentProtocolBody}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedTask.category === 'dept_followup' && (
-                      <div className="rounded-lg border border-[#e1e6e3] bg-[#f8f9f8] p-3.5 text-xs leading-relaxed text-[#52655e]">
-                        {STRINGS.adviserPortal.deptPrivacyNotice}
+                        <AlertTriangle
+                          className="h-4 w-4 shrink-0 text-[#991b1b]"
+                          aria-hidden="true"
+                        />
+                        <p className="text-xs font-bold text-[#991b1b]">
+                          {STRINGS.adviserPortal.urgentProtocolHeading}
+                        </p>
                       </div>
                     )}
 
@@ -776,36 +760,31 @@ export function AdviserWorkQueueTab({
                     aria-labelledby="adviser-smart-actions-heading"
                     className="space-y-3 rounded-lg border border-[#d8e5df] bg-[#f7faf8] p-4"
                   >
-                    <div className="space-y-1">
-                      <h4
-                        id="adviser-smart-actions-heading"
-                        className="text-sm font-bold text-[#132620]"
-                      >
-                        {STRINGS.adviserPortal.smartActionsHeading}
-                      </h4>
-                      <p className="text-xs leading-relaxed text-[#52655e]">
-                        {STRINGS.adviserPortal.smartActionsNotice}
-                      </p>
-                    </div>
-                    <ul className="space-y-2 text-xs leading-relaxed text-[#52655e]">
-                      <li>
-                        {joinWaitlistAvailable
-                          ? STRINGS.adviserPortal.joinWaitlistSuggestion
-                          : STRINGS.adviserPortal.noJoinWaitlistSuggestion}
-                      </li>
-                      <li>
-                        {notifyAdviserActive
-                          ? `${STRINGS.adviserPortal.notifyAdviserSuggestion} (${activeTaskCount})`
-                          : STRINGS.adviserPortal.noNotifyAdviserSuggestion}
-                      </li>
-                      <li>
-                        {prioritizeSlotRecommended
-                          ? requestDetail?.smart_actions?.prioritize_slot?.basis === 'risk_assessment'
-                            ? STRINGS.adviserPortal.prioritizeRiskSuggestion
-                            : STRINGS.adviserPortal.prioritizeSlotSuggestion
-                          : STRINGS.adviserPortal.noPrioritizeSlotSuggestion}
-                      </li>
-                    </ul>
+                    <h4
+                      id="adviser-smart-actions-heading"
+                      className="text-sm font-bold text-[#132620]"
+                    >
+                      {STRINGS.adviserPortal.smartActionsHeading}
+                    </h4>
+                    {(joinWaitlistAvailable || notifyAdviserActive || prioritizeSlotRecommended) && (
+                      <ul className="space-y-1.5 text-xs leading-relaxed text-[#52655e]">
+                        {joinWaitlistAvailable && (
+                          <li>{STRINGS.adviserPortal.joinWaitlistSuggestion}</li>
+                        )}
+                        {notifyAdviserActive && (
+                          <li>
+                            {STRINGS.adviserPortal.notifyAdviserSuggestion} ({activeTaskCount})
+                          </li>
+                        )}
+                        {prioritizeSlotRecommended && (
+                          <li>
+                            {requestDetail?.smart_actions?.prioritize_slot?.basis === 'risk_assessment'
+                              ? STRINGS.adviserPortal.prioritizeRiskSuggestion
+                              : STRINGS.adviserPortal.prioritizeSlotSuggestion}
+                          </li>
+                        )}
+                      </ul>
+                    )}
 
                     <div className="space-y-2 border-t border-[#d8e5df] pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1126,7 +1105,6 @@ export function AdviserWorkQueueTab({
           <h2 className="text-sm font-bold text-[#132620]">
             {STRINGS.adviserPortal.requestsHeading}
           </h2>
-          <p className="mt-1 text-xs text-[#52655e]">{STRINGS.adviserPortal.requestsSubheading}</p>
         </div>
 
         {!queueData || queueData.requests.length === 0 ? (

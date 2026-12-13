@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   Inbox,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { formatIstDateTime } from '../../lib/time';
@@ -127,12 +126,6 @@ export function AdviserOverviewTab({
       aria-labelledby="adviser-tab-overview"
       className="space-y-6"
     >
-      {/* Privacy Safeguard Note */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-[#e1e6e3] bg-white px-4 py-3 text-xs leading-relaxed text-[#52655e]">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1a6354]" aria-hidden="true" />
-        <span>{STRINGS.adviserPortal.privacyBanner}</span>
-      </div>
-
       {/* Workload Summary */}
       <section aria-labelledby="overview-workload-heading" className="space-y-3">
         <h2 id="overview-workload-heading" className="text-sm font-bold text-[#132620]">
@@ -161,14 +154,9 @@ export function AdviserOverviewTab({
         className="rounded-xl border border-[#e1e6e3] bg-white p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 id="overview-quick-actions-heading" className="text-sm font-bold text-[#132620]">
-              Quick actions
-            </h2>
-            <p className="text-xs text-[#52655e]">
-              Jump directly to priority triage, urgent alerts, or appointment scheduling.
-            </p>
-          </div>
+          <h2 id="overview-quick-actions-heading" className="text-sm font-bold text-[#132620]">
+            Quick actions
+          </h2>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -233,7 +221,7 @@ export function AdviserOverviewTab({
           {unreadNotifications.length === 0 ? (
             <div className="flex items-center gap-2 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-4 text-xs text-[#52655e]">
               <CheckCircle2 className="h-4 w-4 text-[#1a6354]" aria-hidden="true" />
-              <span>All adviser notifications have been reviewed.</span>
+              <span>No unread notifications.</span>
             </div>
           ) : (
             <ul className="divide-y divide-[#e1e6e3]">
@@ -311,7 +299,7 @@ export function AdviserOverviewTab({
               </h3>
               {immediateTasks.length === 0 ? (
                 <p className="mt-1.5 text-xs text-[#52655e]">
-                  No critical or overdue tasks right now.
+                  No critical or overdue tasks.
                 </p>
               ) : (
                 <ul className="mt-2 divide-y divide-[#e1e6e3] rounded-lg border border-[#e1e6e3]">
@@ -355,7 +343,7 @@ export function AdviserOverviewTab({
                   Today&apos;s &amp; upcoming sessions ({upcomingSessions.length})
                 </h3>
                 {todaysSessions.length === 0 && upcomingSessions.length === 0 ? (
-                  <p className="mt-1.5 text-xs text-[#52655e]">No booked sessions scheduled.</p>
+                  <p className="mt-1.5 text-xs text-[#52655e]">No booked sessions.</p>
                 ) : (
                   <ul className="mt-2 space-y-1.5 text-xs">
                     {(todaysSessions.length > 0 ? todaysSessions : upcomingSessions)

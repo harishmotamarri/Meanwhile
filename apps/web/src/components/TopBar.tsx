@@ -12,6 +12,7 @@ export type AppRoute =
   | '/availability'
   | '/checkin'
   | '/support'
+  | '/research'
   | '/brief'
   | '/withdraw'
   | '/urgent';
@@ -50,6 +51,7 @@ export function TopBar({
       : [
           { route: '/', label: STRINGS.nav.home },
           { route: '/support', label: STRINGS.nav.support },
+          { route: '/research', label: STRINGS.nav.research },
         ];
 
   const go = (route: AppRoute) => {

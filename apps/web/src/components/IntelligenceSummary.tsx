@@ -52,15 +52,6 @@ export function IntelligenceSummary({ result }: IntelligenceSummaryProps) {
             .join(' · ')}
         </p>
       </div>
-      <div className="mt-3 rounded-lg border border-[#d8e5e0] bg-white px-3.5 py-3">
-        <p className="text-xs font-semibold text-[#52655e]">{STRINGS.intelligence.supportStatus}</p>
-        <p className="mt-1 text-sm font-semibold text-[#132620]">
-          {STRINGS.intelligence.supportStatuses[result.supportStatus.category]}
-        </p>
-        <p className="mt-1 text-xs leading-relaxed text-[#52655e]">
-          {STRINGS.intelligence.supportActions[result.supportStatus.category]}
-        </p>
-      </div>
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs font-semibold text-[#52655e]">{STRINGS.intelligence.sentiment}</dt>

@@ -44,17 +44,10 @@ export function AdviserResourcesTab({
           aria-labelledby="ai-support-config-heading"
           className="space-y-4 rounded-xl border border-[#e1e6e3] bg-white p-5"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e1e6e3] pb-4">
-            <div>
-              <h2 id="ai-support-config-heading" className="text-sm font-bold text-[#132620]">
-                AI Support Assistant threshold &amp; overview
-              </h2>
-              <p className="mt-1 text-xs text-[#52655e]">
-                Students with priority score below threshold X are eligible for recommended AI
-                guidance; scores at or above X recommend Human Adviser support. This never alters
-                task priority or global queue order.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e6e3] pb-4">
+            <h2 id="ai-support-config-heading" className="text-sm font-bold text-[#132620]">
+              AI Support Assistant threshold &amp; overview
+            </h2>
             <span className="font-mono-num rounded-md border border-[#cfe4dc] bg-[#f0f8f5] px-2.5 py-1 text-xs font-bold text-[#164b3e]">
               Current threshold: {aiConfig.threshold} / 100
             </span>
@@ -155,10 +148,6 @@ export function AdviserResourcesTab({
           <h2 id="resources-settings-heading" className="text-sm font-bold text-[#132620]">
             Adviser workspace settings
           </h2>
-          <p className="mt-1 text-xs text-[#52655e]">
-            Configure your assignment availability and concurrent task limit. These settings govern
-            automatic assignment only and never change task priority.
-          </p>
 
           <div className="mt-4 flex flex-wrap items-end gap-4">
             <label className="text-xs font-medium text-[#132620]">

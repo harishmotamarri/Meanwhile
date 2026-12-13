@@ -14,6 +14,7 @@ import { CheckinPage } from './pages/CheckinPage';
 import { ConsentPage } from './pages/ConsentPage';
 import { HomePage } from './pages/HomePage';
 import { IntakePage } from './pages/IntakePage';
+import { ResearchPage } from './pages/ResearchPage';
 import { SupportPage } from './pages/SupportPage';
 import { UrgentHelpPage } from './pages/UrgentHelpPage';
 import { WithdrawPage } from './pages/WithdrawPage';
@@ -24,7 +25,6 @@ import type {
   ClarificationAnswer,
   IntelligenceResult,
   NotificationItem,
-  PathwayRecommendation,
   RequestShare,
   StudentUser,
   SupportItem,
@@ -44,6 +44,7 @@ const VALID_ROUTES: AppRoute[] = [
   '/availability',
   '/checkin',
   '/support',
+  '/research',
   '/brief',
   '/withdraw',
   '/urgent',
@@ -76,9 +77,7 @@ export default function App() {
     requestId: string;
     shares: RequestShare[];
     intelligence?: IntelligenceResult;
-    pathwayRecommendation?: PathwayRecommendation;
     availableSlots?: ManagedSlot[];
-    selectedPathway?: 'ai_support' | 'human_adviser' | null;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offerErrorMsg, setOfferErrorMsg] = useState<string | null>(null);
@@ -89,6 +88,7 @@ export default function App() {
   const isPublicRoute =
     route === '/' ||
     route === '/support' ||
+    route === '/research' ||
     route === '/urgent';
 
   const navigate = useCallback((next: AppRoute) => {
@@ -289,14 +289,19 @@ export default function App() {
         navigate('/urgent');
         return;
       }
+      let availableSlots = res.available_slots ?? [];
+      try {
+        const pathwayRes = await api.selectRequestPathway(res.request_id, 'human_adviser');
+        availableSlots = pathwayRes.available_slots ?? availableSlots;
+      } catch {
+        // Keep intake flow resilient if pathway sync fails
+      }
       setUrgentIntelligence(null);
       setDraftRequest({
         requestId: res.request_id,
         shares: res.shares ?? [],
         intelligence: res.intelligence,
-        pathwayRecommendation: res.pathway_recommendation,
-        availableSlots: res.available_slots ?? [],
-        selectedPathway: null,
+        availableSlots,
       });
       setShowIntelligencePopup(Boolean(res.intelligence));
       await refreshStudentState();
@@ -461,6 +466,8 @@ export default function App() {
           />
         ) : route === '/support' ? (
           <SupportPage items={supportItems} />
+        ) : route === '/research' ? (
+          <ResearchPage />
         ) : !user ? (
           <AuthPage
             onLogin={handleLogin}
@@ -492,21 +499,7 @@ export default function App() {
             requestId={draftRequest.requestId}
             shares={draftRequest.shares}
             intelligence={draftRequest.intelligence}
-            pathwayRecommendation={draftRequest.pathwayRecommendation}
             availableSlots={draftRequest.availableSlots}
-            selectedPathway={draftRequest.selectedPathway}
-            onSelectPathway={async (pathway) => {
-              const res = await api.selectRequestPathway(draftRequest.requestId, pathway);
-              setDraftRequest((curr) =>
-                curr
-                  ? {
-                      ...curr,
-                      selectedPathway: res.selected_pathway,
-                      availableSlots: res.available_slots,
-                    }
-                  : null,
-              );
-            }}
             onSafetyTriggered={() => navigate('/urgent')}
             onRefreshStudentState={refreshStudentState}
             showIntelligencePopup={showIntelligencePopup}

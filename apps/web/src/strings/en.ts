@@ -14,6 +14,7 @@ export const STRINGS = {
     applicationTracker: 'Track application',
     checkin: 'Check-in',
     support: 'Support',
+    research: 'Research',
     brief: 'Session brief',
     adviserQueue: 'Work queue',
   },
@@ -184,6 +185,11 @@ export const STRINGS = {
     analysisPopupTitle: 'Your complaint analysis is ready',
     analysisPopupContinue: 'Continue to review sharing choices',
     reopenAnalysis: 'View complaint analysis',
+    checkAiAnalysis: 'Check AI analysis',
+    aiAnalysisButton: 'AI analysis',
+    humanAnalysisButton: 'Human analysis',
+    openingAiAnalysis: 'Opening AI chatbot...',
+    aiAnalysisError: 'Unable to open the AI chatbot right now. Please try again.',
     analysisWarningLabel: 'Analysis note',
     supportStatus: 'Support status (not a clinical rating)',
     supportStatuses: {
@@ -422,6 +428,15 @@ export const STRINGS = {
       urgent: 'Urgent',
     },
   },
+  research: {
+    heading: 'Research & evidence base',
+    subheading:
+      'Evidence-based research papers informing Meanwhile’s digital student support, referral coordination, and Slot Rescue design.',
+    documentName: 'Research Paper Names.docx',
+    downloadLabel: 'Download Word document (.docx)',
+    pageBadgePrefix: 'Word page',
+    pageCountTotal: 2,
+  },
   urgent: {
     heading: 'Immediate support is available right now',
     subheading:
@@ -520,13 +535,12 @@ export const STRINGS = {
     adviserOverdueTag: 'Overdue SLA',
     adviserApprovedContextLabel: 'Student-approved context',
     adviserWithheldCountLabel: 'Withheld private items',
-    adviserInternalNoteLabel:
-      'Internal adviser note (never shown to student or non-wellbeing offices)',
+    adviserInternalNoteLabel: 'Internal adviser note',
     adviserInternalNotePlaceholder:
       'Record follow-up actions, contact outcome, or coordination notes...',
     adviserHighPriorityToggle: 'Mark as high priority',
     adviserApproveWaitlistBtn: 'Approve onto waitlist',
-    adviserClarificationLabel: 'Clarification message to student (5–280 characters)',
+    adviserClarificationLabel: 'Clarification message to student',
     adviserClarificationPlaceholder:
       'Ask the student to confirm or clarify a detail before joining...',
     adviserRequestClarificationBtn: 'Return for clarification',
