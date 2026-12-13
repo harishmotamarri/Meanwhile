@@ -10,6 +10,7 @@ import type {
   AdviserRequestDetail,
   AdviserTask,
   AdviserTaskCategory,
+  AdviserWorkloadsResponse,
   NotificationItem,
   PriorityTier,
   SupportItem,
@@ -54,8 +55,11 @@ function priorityTierBadgeClass(tier: PriorityTier | undefined): string {
 
 export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps) {
   const [queueData, setQueueData] = useState<AdviserQueueResponse | null>(null);
+  const [workloads, setWorkloads] = useState<AdviserWorkloadsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<QueueTab>('all_open');
+  const [queueScope, setQueueScope] = useState<'all' | 'mine'>('all');
+  const [reassignTarget, setReassignTarget] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [inspectedRequestId, setInspectedRequestId] = useState<string | null>(null);
@@ -80,10 +84,11 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadQueue = useCallback(
-    async (tabOverride?: QueueTab) => {
+    async (tabOverride?: QueueTab, scopeOverride?: 'all' | 'mine') => {
       const tab = tabOverride ?? activeTab;
+      const scope = scopeOverride ?? queueScope;
       try {
-        const q = await api.adviserQueue(tab);
+        const q = await api.adviserQueue(tab, scope);
         setQueueData(q);
         setErrorMsg(null);
       } catch (err) {
@@ -92,8 +97,22 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
         setLoading(false);
       }
     },
-    [activeTab],
+    [activeTab, queueScope],
   );
+
+  const loadWorkloads = useCallback(async () => {
+    try {
+      const w = await api.adviserWorkloads();
+      setWorkloads(w);
+      setReassignTarget((curr) =>
+        curr && w.advisers.some((a) => a.adviser_ref === curr)
+          ? curr
+          : (w.advisers[0]?.adviser_ref ?? ''),
+      );
+    } catch {
+      // Non-blocking: queue remains usable even if workload summary fails
+    }
+  }, []);
 
   const loadAdviserNotifications = useCallback(async () => {
     try {
@@ -110,7 +129,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   useEffect(() => {
     let active = true;
     api
-      .adviserQueue(activeTab)
+      .adviserQueue(activeTab, queueScope)
       .then((q) => {
         if (!active) return;
         setQueueData(q);
@@ -125,7 +144,11 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     return () => {
       active = false;
     };
-  }, [activeTab]);
+  }, [activeTab, queueScope]);
+
+  useEffect(() => {
+    void loadWorkloads();
+  }, [loadWorkloads]);
 
   usePolling(loadQueue, {
     enabled: true,
@@ -259,7 +282,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
     setNotice(null);
     try {
       await fn();
-      await loadQueue();
+      await Promise.all([loadQueue(), loadWorkloads()]);
       if (activeRequestId) {
         const refreshed = await api.adviserRequestDetail(activeRequestId).catch(() => null);
         if (refreshed) {
@@ -462,6 +485,87 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
 
       <AdviserResourceAdmin onSlotChanged={() => void loadQueue()} />
 
+      {workloads && (
+        <section
+          aria-label="Duty team workload and calendar"
+          className="rounded-xl border border-[#e1e6e3] bg-white p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[#132620]">
+                Duty team workload & assignment
+              </h2>
+              <p className="text-xs text-[#52655e]">
+                Read-only workload balance · Auto-assignment operates strictly after global priority ranking ({workloads.unassigned_open_tasks} unassigned open)
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy || workloads.unassigned_open_tasks === 0}
+                onClick={() =>
+                  void runAdviserAction(
+                    () => api.adviserAutoAssign('least_loaded'),
+                    'Unassigned tasks assigned by least-loaded duty balance.',
+                  )
+                }
+                className="min-h-[34px] rounded-md bg-[#1a6354] px-3 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-50"
+              >
+                Auto-assign (Least-loaded)
+              </button>
+              <button
+                type="button"
+                disabled={busy || workloads.unassigned_open_tasks === 0}
+                onClick={() =>
+                  void runAdviserAction(
+                    () => api.adviserAutoAssign('round_robin'),
+                    'Unassigned tasks assigned via round-robin rotation.',
+                  )
+                }
+                className="min-h-[34px] rounded-md border border-[#e1e6e3] bg-white px-3 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4] disabled:opacity-50"
+              >
+                Auto-assign (Round-robin)
+              </button>
+            </div>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            {workloads.advisers.map((adv) => (
+              <div
+                key={adv.adviser_ref}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3 py-2.5 text-xs"
+              >
+                <div>
+                  <p className="font-semibold text-[#132620]">{adv.display_name}</p>
+                  <p className="font-mono-num text-[11px] text-[#52655e]">
+                    {adv.open_tasks} open · {adv.critical_open_tasks} P1 · {adv.resolved_tasks} resolved
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void runAdviserAction(
+                      () =>
+                        api.adviserUpdateCalendar(adv.adviser_ref, {
+                          is_available_for_assignment: !adv.is_available_for_assignment,
+                        }),
+                      `${adv.adviser_ref} assignment availability updated.`,
+                    )
+                  }
+                  className={`min-h-[28px] rounded-md border px-2 text-[11px] font-semibold ${
+                    adv.is_available_for_assignment
+                      ? 'border-[#cfe4dc] bg-[#f0f8f5] text-[#164b3e]'
+                      : 'border-[#e1e6e3] bg-white text-[#52655e]'
+                  }`}
+                >
+                  {adv.is_available_for_assignment ? 'Available' : 'Paused'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Single-elevation 5-column KPI Summary Strip */}
       <div className="grid grid-cols-2 divide-y divide-[#e1e6e3] overflow-hidden rounded-xl border border-[#e1e6e3] bg-white sm:grid-cols-5 sm:divide-x sm:divide-y-0">
         {summaryTiles.map((tile) => {
@@ -540,7 +644,28 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
             })}
           </div>
 
-          <div className="relative w-full lg:w-72">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-[#e1e6e3] bg-[#f3f5f4] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setQueueScope('all')}
+                className={`min-h-[34px] rounded-md px-2.5 font-semibold ${
+                  queueScope === 'all' ? 'bg-white text-[#132620] shadow-xs' : 'text-[#52655e]'
+                }`}
+              >
+                Global queue
+              </button>
+              <button
+                type="button"
+                onClick={() => setQueueScope('mine')}
+                className={`min-h-[34px] rounded-md px-2.5 font-semibold ${
+                  queueScope === 'mine' ? 'bg-white text-[#132620] shadow-xs' : 'text-[#52655e]'
+                }`}
+              >
+                My queue (+ P1)
+              </button>
+            </div>
+            <div className="relative w-full lg:w-64">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52655e]"
               aria-hidden="true"
@@ -553,6 +678,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
               onChange={(e) => setSearchQuery(e.target.value)}
               className="min-h-[40px] w-full rounded-lg border border-[#e1e6e3] bg-white pl-9 pr-3 text-xs text-[#132620] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
             />
+            </div>
           </div>
         </div>
 
@@ -673,6 +799,12 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                               <span>Check-in: {mood}</span>
                             </>
                           )}
+                          {t.assigned_adviser_ref && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-num">Owner: {t.assigned_adviser_ref}</span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-num">{formatIstDateTime(t.created_at)}</span>
                         </div>
@@ -785,6 +917,54 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
                         {selectedTask.approved_context}
                       </p>
                     </div>
+
+                    {workloads && workloads.advisers.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e1e6e3] bg-[#fafbfa] px-3.5 py-2.5 text-xs">
+                        <div>
+                          <span className="font-semibold text-[#132620]">
+                            Assigned adviser:{' '}
+                          </span>
+                          <span className="font-mono-num text-[#52655e]">
+                            {selectedTask.assigned_adviser_ref ?? 'Unassigned'}
+                          </span>
+                          {selectedTask.assignment_history &&
+                            selectedTask.assignment_history.length > 0 && (
+                              <span className="ml-2 text-[11px] text-[#52655e]">
+                                ({selectedTask.assignment_history.length} assignment record
+                                {selectedTask.assignment_history.length === 1 ? '' : 's'})
+                              </span>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label="Reassign task to adviser"
+                            value={reassignTarget}
+                            onChange={(e) => setReassignTarget(e.target.value)}
+                            className="min-h-[32px] rounded-md border border-[#d7dfdb] bg-white px-2 text-xs"
+                          >
+                            {workloads.advisers.map((adv) => (
+                              <option key={adv.adviser_ref} value={adv.adviser_ref}>
+                                {adv.display_name} ({adv.open_tasks} open)
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busy || !reassignTarget}
+                            onClick={() =>
+                              void runAdviserAction(
+                                () =>
+                                  api.adviserReassignTask(selectedTask.task_id, reassignTarget),
+                                `Task reassigned to ${reassignTarget} (priority & SLA preserved).`,
+                              )
+                            }
+                            className="min-h-[32px] rounded-md border border-[#e1e6e3] bg-white px-2.5 text-xs font-semibold text-[#132620] hover:bg-[#f3f5f4] disabled:opacity-50"
+                          >
+                            Reassign
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

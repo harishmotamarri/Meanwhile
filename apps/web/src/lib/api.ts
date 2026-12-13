@@ -7,6 +7,7 @@ import type {
   AdviserTask,
   AdviserTaskPriority,
   AdviserTaskStatus,
+  AdviserWorkloadsResponse,
   AuditLogEntry,
   AvailabilityResponse,
   BriefItem,
@@ -320,10 +321,53 @@ export const api = {
     }),
 
   // Authenticated Wellbeing Adviser endpoints (/api/adviser/*)
-  adviserQueue: (category?: string) =>
-    requestJson<AdviserQueueResponse>(
-      `/adviser/queue${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+  adviserQueue: (category?: string, scope: 'all' | 'mine' = 'all') => {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (scope === 'mine') params.set('scope', 'mine');
+    const qs = params.toString();
+    return requestJson<AdviserQueueResponse>(`/adviser/queue${qs ? `?${qs}` : ''}`);
+  },
+
+  adviserWorkloads: () => requestJson<AdviserWorkloadsResponse>('/adviser/workloads'),
+
+  adviserUpdateCalendar: (
+    adviserRef: string,
+    payload: {
+      is_available_for_assignment?: boolean;
+      max_concurrent_tasks?: number;
+    },
+  ) =>
+    requestJson<AdviserWorkloadsResponse>(
+      `/adviser/calendars/${encodeURIComponent(adviserRef)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
     ),
+
+  adviserAutoAssign: (strategy: 'least_loaded' | 'round_robin') =>
+    requestJson<{
+      strategy: string;
+      assigned_count: number;
+      assignments: Array<{ task_id: string; assigned_adviser_ref: string; priority: string }>;
+    }>('/adviser/tasks/auto-assign', {
+      method: 'POST',
+      body: JSON.stringify({ strategy }),
+    }),
+
+  adviserReassignTask: (taskId: string, toAdviserRef: string, reason?: string) =>
+    requestJson<{
+      task_id: string;
+      from_adviser_ref: string | null;
+      to_adviser_ref: string;
+      priority: string;
+      sla_due_at: string | null;
+      task: AdviserTask;
+    }>(`/adviser/tasks/${encodeURIComponent(taskId)}/reassign`, {
+      method: 'POST',
+      body: JSON.stringify({ to_adviser_ref: toAdviserRef, ...(reason ? { reason } : {}) }),
+    }),
 
   adviserRefreshPriorities: (category?: string) =>
     requestJson<AdviserRefreshPrioritiesResponse>(

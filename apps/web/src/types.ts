@@ -235,6 +235,14 @@ export interface AdviserTask {
       status: string;
     }>;
   } | null;
+  assignment_history?: Array<{
+    assigned_at: string;
+    from_adviser_ref: string | null;
+    to_adviser_ref: string;
+    mode: string;
+    actor_ref: string;
+    reason: string | null;
+  }>;
 }
 
 export interface AdviserQueueRequestItem {
@@ -280,6 +288,23 @@ export interface AdviserQueueResponse {
   };
   tasks: AdviserTask[];
   requests: AdviserQueueRequestItem[];
+}
+
+export interface AdviserWorkloadsResponse {
+  advisers: Array<{
+    adviser_ref: string;
+    display_name: string;
+    is_available_for_assignment: boolean;
+    duty_team: boolean;
+    max_concurrent_tasks: number;
+    open_tasks: number;
+    critical_open_tasks: number;
+    high_open_tasks: number;
+    resolved_tasks: number;
+    at_capacity: boolean;
+    available_blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
+  }>;
+  unassigned_open_tasks: number;
 }
 
 export interface AdviserRefreshPrioritiesResponse extends AdviserQueueResponse {

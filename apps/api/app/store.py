@@ -6,6 +6,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.assignment import (
+    AdviserCalendarProfile,
+    auto_assign_prioritized_queue,
+    compute_adviser_workloads,
+    reassign_task_ownership,
+)
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
 from app.intelligence import analyze_student_text, analyze_student_text_with_groq
@@ -207,6 +213,8 @@ class MeanwhileStore:
         self.notifications: list[NotificationRec] = []
         self.support_items: list[SupportItemRec] = []
         self._priority_cache: dict[str, StudentPriorityEvaluation] = {}
+        self.adviser_calendars: dict[str, AdviserCalendarProfile] = {}
+        self._assignment_rr_index: int = 0
 
         self.seed()
 
@@ -231,6 +239,8 @@ class MeanwhileStore:
             self.notifications.clear()
             self.support_items.clear()
             self._priority_cache.clear()
+            self.adviser_calendars.clear()
+            self._assignment_rr_index = 0
 
             seeded_users = [
                 UserRec(
@@ -313,6 +323,22 @@ class MeanwhileStore:
                     "adviser",
                     False,
                 ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000098",
+                    "ADV-ARJUN-K",
+                    "Arjun Kapoor (Adviser)",
+                    "arjun.kapoor@university.edu",
+                    "adviser",
+                    False,
+                ),
+                UserRec(
+                    "10000000-0000-0000-0000-000000000097",
+                    "ADV-SNEHA-R",
+                    "Sneha Rao (Adviser)",
+                    "sneha.rao@university.edu",
+                    "adviser",
+                    False,
+                ),
             ]
             for u in seeded_users:
                 self.users[u.id] = u
@@ -320,6 +346,19 @@ class MeanwhileStore:
                 self.availability[u.id] = {
                     (d, b): False for d in range(1, 6) for b in ("morning", "midday", "afternoon")
                 }
+                if u.role == "adviser":
+                    self.adviser_calendars[u.student_ref] = AdviserCalendarProfile(
+                        adviser_ref=u.student_ref,
+                        display_name=u.display_name,
+                        is_available_for_assignment=True,
+                        duty_team=True,
+                        max_concurrent_tasks=12,
+                        available_blocks={
+                            (d, b): True
+                            for d in range(1, 6)
+                            for b in ("morning", "midday", "afternoon")
+                        },
+                    )
 
             # Default availability for waiting students
             for uid in (
@@ -1705,7 +1744,13 @@ class MeanwhileStore:
                 "evaluated_count": evaluated_count,
             }
 
-    def get_adviser_queue(self, category: str | None = None) -> dict[str, Any]:
+    def get_adviser_queue(
+        self,
+        category: str | None = None,
+        *,
+        adviser_ref: str | None = None,
+        scope: str = "all",
+    ) -> dict[str, Any]:
         now = self.clock.now()
         priority_rank = {"critical_p1": 0, "high": 1, "standard": 2}
 
@@ -1776,9 +1821,27 @@ class MeanwhileStore:
                     )
                 return task.get("category") == category
 
+            def matches_scope(task: dict[str, Any]) -> bool:
+                if scope != "mine" or not adviser_ref:
+                    return True
+                if task.get("assigned_adviser_ref") == adviser_ref:
+                    return True
+                cal = self.adviser_calendars.get(adviser_ref)
+                is_duty = cal.duty_team if cal else False
+                if (
+                    is_duty
+                    and task.get("status") != "resolved"
+                    and (
+                        task.get("priority") == "critical_p1"
+                        or task.get("category") == "critical_alert"
+                    )
+                ):
+                    return True
+                return False
+
             enriched_tasks: list[dict[str, Any]] = []
             for t in all_tasks:
-                if not matches(t):
+                if not matches(t) or not matches_scope(t):
                     continue
                 user = (
                     self.users.get(t["user_id"])
@@ -2367,6 +2430,164 @@ class MeanwhileStore:
             if task_user_id:
                 self._recalculate_student_priority(str(task_user_id), now=now)
             return updated
+
+    def get_adviser_workloads_and_calendars(self) -> dict[str, Any]:
+        """Return read-only adviser workload metrics and calendar availability."""
+        with self._lock:
+            workloads = compute_adviser_workloads(self.sn.tasks, self.adviser_calendars)
+            advisers: list[dict[str, Any]] = []
+            for ref in sorted(self.adviser_calendars.keys()):
+                cal = self.adviser_calendars[ref]
+                advisers.append(
+                    {
+                        **workloads[ref],
+                        "available_blocks": [
+                            {
+                                "day_of_week": d,
+                                "block_code": b,
+                                "available": cal.available_blocks.get((d, b), False),
+                            }
+                            for d in range(1, 6)
+                            for b in ("morning", "midday", "afternoon")
+                        ],
+                    }
+                )
+            unassigned_open = sum(
+                1
+                for t in self.sn.tasks
+                if t.get("status") != "resolved" and not t.get("assigned_adviser_ref")
+            )
+            return {
+                "advisers": advisers,
+                "unassigned_open_tasks": unassigned_open,
+            }
+
+    def update_adviser_calendar(
+        self,
+        adviser_ref: str,
+        *,
+        is_available_for_assignment: bool | None = None,
+        max_concurrent_tasks: int | None = None,
+        available_blocks: list[dict[str, Any]] | None = None,
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        """Update adviser availability/capacity without altering any task priority."""
+        now = self.clock.now()
+        with self._lock:
+            cal = self.adviser_calendars.get(adviser_ref)
+            if not cal:
+                raise KeyError("adviser_not_found")
+            if is_available_for_assignment is not None:
+                cal.is_available_for_assignment = bool(is_available_for_assignment)
+            if max_concurrent_tasks is not None:
+                cal.max_concurrent_tasks = int(max_concurrent_tasks)
+            if available_blocks is not None:
+                for item in available_blocks:
+                    cal.available_blocks[(int(item["day_of_week"]), str(item["block_code"]))] = (
+                        bool(item["available"])
+                    )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.calendar_updated",
+                entity_type="adviser_calendar",
+                entity_id=adviser_ref,
+                metadata={
+                    "is_available": cal.is_available_for_assignment,
+                    "max_concurrent_tasks": cal.max_concurrent_tasks,
+                },
+            )
+            return self.get_adviser_workloads_and_calendars()
+
+    def auto_assign_open_tasks(
+        self,
+        *,
+        strategy: str = "least_loaded",
+        actor_ref: str,
+    ) -> dict[str, Any]:
+        """Assign ownership to unassigned open tasks after global priority is determined."""
+        now = self.clock.now()
+        with self._lock:
+            prioritized_open = self.get_adviser_queue("all_open")["tasks"]
+            assignments, next_rr = auto_assign_prioritized_queue(
+                prioritized_open,
+                all_tasks=self.sn.tasks,
+                calendars=self.adviser_calendars,
+                strategy=strategy,
+                rr_index=self._assignment_rr_index,
+                availability_by_user=self.availability,
+                now=now,
+                actor_ref=actor_ref,
+            )
+            self._assignment_rr_index = next_rr
+            for item in assignments:
+                self.audit.append(
+                    occurred_at=now,
+                    actor_ref=f"adviser:{actor_ref}",
+                    action="adviser.task_auto_assigned",
+                    entity_type="adviser_task",
+                    entity_id=item["task_id"],
+                    metadata={
+                        "assigned_adviser_ref": item["assigned_adviser_ref"],
+                        "strategy": strategy,
+                        "priority": item["priority"],
+                    },
+                )
+            return {
+                "strategy": strategy,
+                "assigned_count": len(assignments),
+                "assignments": assignments,
+            }
+
+    def reassign_adviser_task(
+        self,
+        task_id: str,
+        *,
+        to_adviser_ref: str,
+        actor_ref: str,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Manually reassign task ownership while preserving priority, SLA, and history."""
+        now = self.clock.now()
+        with self._lock:
+            if to_adviser_ref not in self.adviser_calendars:
+                raise KeyError("adviser_not_found")
+            task = next((t for t in self.sn.tasks if t.get("task_id") == task_id), None)
+            if not task:
+                raise KeyError("task_not_found")
+
+            result = reassign_task_ownership(
+                task,
+                to_adviser_ref=to_adviser_ref,
+                actor_ref=actor_ref,
+                now=now,
+                reason=reason,
+            )
+            target_user = self.users_by_ref.get(to_adviser_ref)
+            if target_user:
+                self._add_notification(
+                    target_user.id,
+                    "task_reassigned",
+                    f"Task assigned · {task.get('student_ref', '')}",
+                    f"Task {task_id} was assigned to you by {actor_ref}.",
+                )
+            self.audit.append(
+                occurred_at=now,
+                actor_ref=f"adviser:{actor_ref}",
+                action="adviser.task_reassigned",
+                entity_type="adviser_task",
+                entity_id=task_id,
+                metadata={
+                    "from_adviser_ref": result["from_adviser_ref"],
+                    "to_adviser_ref": to_adviser_ref,
+                    "priority": result["priority"],
+                    "has_reason": bool(reason and reason.strip()),
+                },
+            )
+            return {
+                **result,
+                "task": task,
+            }
 
     def list_slots(self) -> list[dict[str, Any]]:
         with self._lock:

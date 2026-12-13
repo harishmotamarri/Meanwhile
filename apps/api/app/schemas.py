@@ -113,6 +113,21 @@ class AdviserSlotOfferInput(BaseModel):
     request_id: str | None = None
 
 
+class AdviserAutoAssignInput(BaseModel):
+    strategy: Literal["least_loaded", "round_robin"] = "least_loaded"
+
+
+class AdviserTaskReassignInput(BaseModel):
+    to_adviser_ref: str = Field(min_length=3, max_length=40)
+    reason: str | None = Field(default=None, max_length=200)
+
+
+class AdviserCalendarUpdateInput(BaseModel):
+    is_available_for_assignment: bool | None = None
+    max_concurrent_tasks: int | None = Field(default=None, ge=1, le=50)
+    available_blocks: list[AvailabilitySlotInput] | None = Field(default=None, max_length=15)
+
+
 class AdviserSupportItemInput(BaseModel):
     category: Literal[
         "urgent", "wellbeing", "academic", "finance", "accommodation", "peer", "other"

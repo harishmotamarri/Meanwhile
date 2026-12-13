@@ -21,6 +21,8 @@ from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.scheduler import run_scheduler_tick
 from app.schemas import (
     AdviserApproveWaitlistInput,
+    AdviserAutoAssignInput,
+    AdviserCalendarUpdateInput,
     AdviserClarificationInput,
     AdviserDeclineShareInput,
     AdviserOfferResourceInput,
@@ -28,6 +30,7 @@ from app.schemas import (
     AdviserSlotInput,
     AdviserSlotOfferInput,
     AdviserSupportItemInput,
+    AdviserTaskReassignInput,
     AdviserTaskUpdateInput,
     ApprovalRequestInput,
     AvailabilityUpdateInput,
@@ -724,9 +727,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/adviser/queue")
     async def adviser_queue(
         category: str | None = None,
+        scope: str = "all",
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.get_adviser_queue(
+            category,
+            adviser_ref=claims["student_ref"],
+            scope="mine" if scope == "mine" else "all",
+        )
+
+    @app.get("/api/adviser/workloads")
+    async def adviser_workloads(
         _claims: dict[str, Any] = Depends(require_adviser_role),
     ) -> dict[str, Any]:
-        return store.get_adviser_queue(category)
+        return store.get_adviser_workloads_and_calendars()
+
+    @app.put("/api/adviser/calendars/{adviser_ref}")
+    async def adviser_update_calendar(
+        adviser_ref: str,
+        body: AdviserCalendarUpdateInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.update_adviser_calendar(
+                adviser_ref,
+                is_available_for_assignment=body.is_available_for_assignment,
+                max_concurrent_tasks=body.max_concurrent_tasks,
+                available_blocks=(
+                    [b.model_dump() for b in body.available_blocks]
+                    if body.available_blocks is not None
+                    else None
+                ),
+                actor_ref=claims["student_ref"],
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/adviser/tasks/auto-assign")
+    async def adviser_auto_assign(
+        body: AdviserAutoAssignInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.auto_assign_open_tasks(
+            strategy=body.strategy,
+            actor_ref=claims["student_ref"],
+        )
+
+    @app.post("/api/adviser/tasks/{task_id}/reassign")
+    async def adviser_reassign_task(
+        task_id: str,
+        body: AdviserTaskReassignInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.reassign_adviser_task(
+                task_id,
+                to_adviser_ref=body.to_adviser_ref,
+                actor_ref=claims["student_ref"],
+                reason=body.reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/adviser/priorities/refresh")
     async def adviser_refresh_priorities(
