@@ -11,6 +11,7 @@ from app.assignment import (
     auto_assign_prioritized_queue,
     compute_adviser_workloads,
     reassign_task_ownership,
+    select_adviser_for_task,
 )
 from app.audit import AppendOnlyAuditChain
 from app.clock import VirtualClock, add_working_days
@@ -1850,6 +1851,29 @@ class MeanwhileStore:
                 )
                 wl = self.waitlist.get(user.id) if user else None
                 eval_rec = self._priority_cache.get(user.id) if user else None
+                suggested_ref: str | None = None
+                if t.get("status") != "resolved" and not t.get("assigned_adviser_ref"):
+                    prior_rel = (
+                        wl.adviser_approved_by
+                        if wl and wl.adviser_approved_by
+                        else next(
+                            (
+                                str(other["assigned_adviser_ref"])
+                                for other in self.sn.tasks
+                                if other.get("student_ref") == t.get("student_ref")
+                                and other.get("assigned_adviser_ref")
+                            ),
+                            None,
+                        )
+                    )
+                    suggested_ref, _ = select_adviser_for_task(
+                        tasks=self.sn.tasks,
+                        calendars=self.adviser_calendars,
+                        strategy="least_loaded",
+                        rr_index=self._assignment_rr_index,
+                        student_availability=self.availability.get(user.id) if user else None,
+                        preferred_adviser_ref=prior_rel,
+                    )
                 enriched_tasks.append(
                     {
                         **t,
@@ -1863,6 +1887,7 @@ class MeanwhileStore:
                         ),
                         "priority_tier": eval_rec.tier if eval_rec else "standard",
                         "priority_signals": list(eval_rec.signals) if eval_rec else [],
+                        "suggested_adviser_ref": suggested_ref,
                     }
                 )
 

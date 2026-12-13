@@ -336,6 +336,7 @@ export const api = {
     payload: {
       is_available_for_assignment?: boolean;
       max_concurrent_tasks?: number;
+      available_blocks?: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
     },
   ) =>
     requestJson<AdviserWorkloadsResponse>(

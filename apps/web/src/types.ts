@@ -221,6 +221,7 @@ export interface AdviserTask {
   risk_level: RiskLevel | null;
   priority_tier?: PriorityTier;
   priority_signals?: string[];
+  suggested_adviser_ref?: string | null;
   availability?: {
     timezone: string;
     blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
@@ -256,6 +257,7 @@ export interface AdviserQueueRequestItem {
   risk_level: RiskLevel;
   priority_tier?: PriorityTier;
   priority_signals?: string[];
+  suggested_adviser_ref?: string | null;
   availability?: {
     timezone: string;
     blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;
@@ -370,6 +372,7 @@ export interface AdviserRequestDetail {
   };
   priority_tier?: PriorityTier;
   priority_signals?: string[];
+  suggested_adviser_ref?: string | null;
   availability?: {
     timezone: string;
     blocks: Array<{ day_of_week: number; block_code: BlockCode; available: boolean }>;

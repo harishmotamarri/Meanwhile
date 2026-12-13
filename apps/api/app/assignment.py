@@ -73,10 +73,12 @@ def select_adviser_for_task(
     strategy: str = "least_loaded",
     rr_index: int = 0,
     student_availability: dict[tuple[int, str], bool] | None = None,
+    preferred_adviser_ref: str | None = None,
 ) -> tuple[str | None, int]:
     """Select an adviser for an already-prioritized task.
 
-    Availability and workload influence ownership only and never alter task priority.
+    Availability, existing adviser-student relationship, and workload influence
+    ownership only and never alter task priority.
     """
     adviser_refs = sorted(calendars.keys())
     if not adviser_refs:
@@ -94,11 +96,12 @@ def select_adviser_for_task(
         chosen = ordered[rr_index % len(ordered)]
         return chosen, (rr_index + 1) % len(adviser_refs)
 
-    # Default: least_loaded, preferring advisers whose calendar overlaps student availability
+    # Default: least_loaded, preferring existing relationship and availability overlap
     best_ref = min(
         candidates,
         key=lambda ref: (
             workloads[ref]["open_tasks"],
+            0 if preferred_adviser_ref and ref == preferred_adviser_ref else 1,
             -_availability_overlap_score(calendars[ref], student_availability),
             (candidates.index(ref) - (rr_index % len(candidates))) % len(candidates),
         ),
@@ -157,12 +160,24 @@ def auto_assign_prioritized_queue(
 
         uid = target_task.get("user_id")
         student_avail = availability_by_user.get(str(uid)) if uid else None
+        student_ref = target_task.get("student_ref")
+        prior_adviser = next(
+            (
+                str(t["assigned_adviser_ref"])
+                for t in all_tasks
+                if t.get("student_ref") == student_ref
+                and t.get("assigned_adviser_ref")
+                and t.get("task_id") != task_id
+            ),
+            None,
+        )
         chosen_ref, next_rr = select_adviser_for_task(
             tasks=all_tasks,
             calendars=calendars,
             strategy=strategy,
             rr_index=next_rr,
             student_availability=student_avail,
+            preferred_adviser_ref=prior_adviser,
         )
         if not chosen_ref:
             continue
