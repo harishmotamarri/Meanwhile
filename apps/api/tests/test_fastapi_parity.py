@@ -96,6 +96,67 @@ def test_student_queue_summary_uses_current_waitlist_and_slot_state() -> None:
     assert updated["held_slots_count"] == queue["held_slots_count"] + 1
 
 
+def test_student_application_history_is_scoped_and_tracks_office_followup() -> None:
+    client = _make_client()
+    store = client.app.state.store
+    aisha_headers = _login_headers(client, "STU-AISHA")
+    rohan_headers = _login_headers(client, "STU-ROHAN")
+
+    aisha_request = client.post(
+        "/api/requests",
+        headers=aisha_headers,
+        json={"raw_text": "I need help planning my coursework deadlines this term."},
+    )
+    rohan_request = client.post(
+        "/api/requests",
+        headers=rohan_headers,
+        json={"raw_text": "I need help understanding my study schedule this term."},
+    )
+    assert aisha_request.status_code == rohan_request.status_code == 200
+    aisha_request_id = aisha_request.json()["request_id"]
+    rohan_request_id = rohan_request.json()["request_id"]
+    tracked_request = store.requests[aisha_request_id]
+    assert tracked_request.share_ids
+    share = store.shares[tracked_request.share_ids[0]]
+    now = store.clock.now()
+    share.status = "sent"
+    share.sent_at = now
+    share.last_dept_update_at = now
+    followup = {
+        "category": "dept_followup",
+        "share_id": share.id,
+        "status": "in_progress",
+        "resolved_at": None,
+    }
+    store.sn.tasks.append(followup)
+
+    response = client.get("/api/waitlist/me", headers=aisha_headers)
+    assert response.status_code == 200
+    body = response.json()
+    request_ids = {request["id"] for request in body["requests"]}
+    assert aisha_request_id in request_ids
+    assert rohan_request_id not in request_ids
+    serialized_request = next(
+        request for request in body["requests"] if request["id"] == aisha_request_id
+    )
+    serialized_share = next(item for item in serialized_request["shares"] if item["id"] == share.id)
+    assert serialized_request["updated_at"] == tracked_request.updated_at.isoformat()
+    assert serialized_share["sent_at"] == now.isoformat()
+    assert serialized_share["last_dept_update_at"] == now.isoformat()
+    assert serialized_share["department_followup_status"] == "in_progress"
+    assert serialized_share["department_followup_resolved_at"] is None
+
+    followup["status"] = "resolved"
+    followup["resolved_at"] = now.isoformat()
+    updated = client.get("/api/waitlist/me", headers=aisha_headers).json()
+    updated_request = next(
+        request for request in updated["requests"] if request["id"] == aisha_request_id
+    )
+    updated_share = next(item for item in updated_request["shares"] if item["id"] == share.id)
+    assert updated_share["department_followup_status"] == "resolved"
+    assert updated_share["department_followup_resolved_at"] == now.isoformat()
+
+
 def test_live_groq_failure_is_reported_instead_of_returning_mock_analysis() -> None:
     client = _make_client(groq_mode="live")
     headers = _login_headers(client, "STU-AISHA")

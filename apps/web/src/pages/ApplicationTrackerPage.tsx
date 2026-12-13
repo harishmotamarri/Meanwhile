@@ -29,9 +29,11 @@ export function ApplicationTrackerPage({
   onOpenConsent,
 }: ApplicationTrackerPageProps) {
   const entry = waitlist?.entry ?? null;
-  const latestRequest = waitlist?.requests
-    .slice()
-    .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))[0];
+  const requests =
+    waitlist?.requests
+      .slice()
+      .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)) ?? [];
+  const latestRequest = requests[0];
   const needsConsent = Boolean(
     latestRequest &&
     (['pending_consent', 'clarification_requested'].includes(latestRequest.status) ||
@@ -401,6 +403,132 @@ export function ApplicationTrackerPage({
           </button>
         </section>
       </div>
+
+      {requests.length > 0 && (
+        <section
+          aria-labelledby="tracker-request-history-heading"
+          className="rounded-2xl border border-[#e1e6e3] bg-white p-5 sm:p-6"
+        >
+          <div className="mb-4">
+            <h2 id="tracker-request-history-heading" className="text-base font-bold text-[#132620]">
+              {STRINGS.tracker.requestHistoryHeading}
+            </h2>
+            <p className="mt-1 text-sm leading-relaxed text-[#52655e]">
+              {STRINGS.tracker.requestHistoryHint}
+            </p>
+          </div>
+          <ol className="space-y-4">
+            {requests.map((request) => {
+              const requestStatus =
+                STRINGS.tracker.requestStatuses[
+                  request.status as keyof typeof STRINGS.tracker.requestStatuses
+                ] ?? STRINGS.tracker.unknownRequestStatus;
+              const requestNeedsConsent =
+                ['pending_consent', 'pending_approval', 'clarification_requested'].includes(
+                  request.status,
+                ) ||
+                request.shares.some((share) =>
+                  ['pending_approval', 'clarification_requested'].includes(share.status),
+                );
+              return (
+                <li
+                  key={request.id}
+                  className="rounded-xl border border-[#e1e6e3] bg-[#fbfcfb] p-4 sm:p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-[#132620]">{requestStatus}</p>
+                      <p className="mt-1 text-xs text-[#52655e]">
+                        {STRINGS.tracker.requestDateLabel}:{' '}
+                        <time dateTime={request.created_at}>
+                          {formatIstDateTime(request.created_at)}
+                        </time>
+                      </p>
+                    </div>
+                    {request.updated_at && (
+                      <p className="text-xs text-[#52655e]">
+                        {STRINGS.tracker.lastUpdatedLabel}:{' '}
+                        <time dateTime={request.updated_at}>
+                          {formatIstDateTime(request.updated_at)}
+                        </time>
+                      </p>
+                    )}
+                  </div>
+
+                  {requestNeedsConsent && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenConsent(request.id)}
+                      className="mt-3 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1a6354] px-4 py-2 text-sm font-semibold text-white hover:bg-[#144f43]"
+                    >
+                      {STRINGS.tracker.consentReview}
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+
+                  {request.shares.length > 0 && (
+                    <ul className="mt-4 space-y-3">
+                      {request.shares.map((share) => {
+                        const shareStatus =
+                          STRINGS.tracker.shareStatuses[
+                            share.status as keyof typeof STRINGS.tracker.shareStatuses
+                          ] ?? STRINGS.tracker.unknownShareStatus;
+                        const followupStatus = share.department_followup_status
+                          ? (STRINGS.tracker.followupStatuses[
+                              share.department_followup_status as keyof typeof STRINGS.tracker.followupStatuses
+                            ] ?? STRINGS.tracker.unknownFollowupStatus)
+                          : null;
+                        return (
+                          <li
+                            key={share.id}
+                            className="rounded-lg border border-[#e1e6e3] bg-white p-3"
+                          >
+                            <div className="flex flex-wrap justify-between gap-2 text-sm">
+                              <span className="font-semibold text-[#132620]">
+                                {STRINGS.home.recipientLabels[share.recipient_code]}
+                              </span>
+                              <span className="font-medium text-[#52655e]">{shareStatus}</span>
+                            </div>
+                            {share.sent_at && (
+                              <p className="mt-2 text-xs text-[#52655e]">
+                                {STRINGS.tracker.sentLabel}:{' '}
+                                <time dateTime={share.sent_at}>
+                                  {formatIstDateTime(share.sent_at)}
+                                </time>
+                              </p>
+                            )}
+                            {share.last_dept_update_at && (
+                              <p className="mt-2 text-xs text-[#52655e]">
+                                {STRINGS.tracker.officeUpdateLabel}:{' '}
+                                <time dateTime={share.last_dept_update_at}>
+                                  {formatIstDateTime(share.last_dept_update_at)}
+                                </time>
+                              </p>
+                            )}
+                            {followupStatus && (
+                              <p className="mt-2 text-xs font-medium text-[#52655e]">
+                                {STRINGS.tracker.officeFollowupLabel}: {followupStatus}
+                              </p>
+                            )}
+                            {share.department_followup_resolved_at && (
+                              <p className="mt-1 text-xs text-[#52655e]">
+                                {STRINGS.tracker.officeResolvedLabel}:{' '}
+                                <time dateTime={share.department_followup_resolved_at}>
+                                  {formatIstDateTime(share.department_followup_resolved_at)}
+                                </time>
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
     </div>
   );
 }

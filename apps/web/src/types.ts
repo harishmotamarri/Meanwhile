@@ -52,6 +52,10 @@ export interface RequestShare {
   clarification_note: string | null;
   approved_at: string | null;
   escalated_at: string | null;
+  sent_at?: string | null;
+  last_dept_update_at?: string | null;
+  department_followup_status?: string | null;
+  department_followup_resolved_at?: string | null;
 }
 
 export interface WaitlistEntry {
@@ -86,6 +90,7 @@ export interface WaitlistMeResponse {
     safety_flagged: boolean;
     shares: RequestShare[];
     created_at: string;
+    updated_at: string;
   }>;
 }
 

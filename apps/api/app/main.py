@@ -389,21 +389,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             (index + 1 for index, entry in enumerate(waiting_entries) if entry.user_id == uid),
             None,
         )
-        reqs = [
-            {
-                "id": r.id,
-                "status": r.status,
-                "safety_flagged": r.safety_flagged,
-                "shares": [
-                    store._serialize_share(store.shares[sid])
-                    for sid in r.share_ids
-                    if sid in store.shares
-                ],
-                "created_at": r.created_at.isoformat(),
-            }
-            for r in store.requests.values()
-            if r.user_id == uid
-        ]
+        reqs = []
+        for request in store.requests.values():
+            if request.user_id != uid:
+                continue
+            shares = []
+            for share_id in request.share_ids:
+                share = store.shares.get(share_id)
+                if not share:
+                    continue
+                share_payload = store._serialize_share(share)
+                follow_up_task = next(
+                    (
+                        task
+                        for task in reversed(store.sn.tasks)
+                        if task.get("category") == "dept_followup"
+                        and task.get("share_id") == share.id
+                    ),
+                    None,
+                )
+                share_payload.update(
+                    {
+                        "sent_at": share.sent_at.isoformat() if share.sent_at else None,
+                        "last_dept_update_at": (
+                            share.last_dept_update_at.isoformat()
+                            if share.last_dept_update_at
+                            else None
+                        ),
+                        "department_followup_status": (
+                            follow_up_task.get("status") if follow_up_task else None
+                        ),
+                        "department_followup_resolved_at": (
+                            follow_up_task.get("resolved_at") if follow_up_task else None
+                        ),
+                    }
+                )
+                shares.append(share_payload)
+            reqs.append(
+                {
+                    "id": request.id,
+                    "status": request.status,
+                    "safety_flagged": request.safety_flagged,
+                    "shares": shares,
+                    "created_at": request.created_at.isoformat(),
+                    "updated_at": request.updated_at.isoformat(),
+                }
+            )
         booked_slot = next(
             (
                 s
