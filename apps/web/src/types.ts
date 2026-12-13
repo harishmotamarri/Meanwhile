@@ -74,6 +74,12 @@ export interface BookedSlot {
 export interface WaitlistMeResponse {
   entry: WaitlistEntry | null;
   booked_slot: BookedSlot | null;
+  queue?: {
+    position: number | null;
+    waiting_count: number;
+    open_slots_count: number;
+    held_slots_count: number;
+  };
   requests: Array<{
     id: string;
     status: string;

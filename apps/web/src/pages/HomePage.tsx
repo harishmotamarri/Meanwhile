@@ -35,6 +35,7 @@ export function HomePage({
   const pendingReq = requests.find(
     (r) => r.status === 'pending_consent' || r.status === 'clarification_requested',
   );
+  const hasActiveRequest = requests.some((request) => !['withdrawn', 'resolved'].includes(request.status));
   const isOnWaitlist = entry?.status === 'waiting' || entry?.status === 'offered';
   const checkinDueAt = entry?.next_checkin_due_at
     ? Date.parse(entry.next_checkin_due_at)
@@ -104,8 +105,16 @@ export function HomePage({
 
           {!entry ? (
             <div className="mt-2.5 max-w-prose space-y-1.5">
-              <p className="text-lg font-bold text-[#132620]">{STRINGS.home.noEntryTitle}</p>
-              <p className="text-sm leading-relaxed text-[#52655e]">{STRINGS.home.noEntryBody}</p>
+              <p className="text-lg font-bold text-[#132620]">
+                {hasActiveRequest
+                  ? STRINGS.home.applicationInProgressTitle
+                  : STRINGS.home.noEntryTitle}
+              </p>
+              <p className="text-sm leading-relaxed text-[#52655e]">
+                {hasActiveRequest
+                  ? STRINGS.home.applicationInProgressBody
+                  : STRINGS.home.noEntryBody}
+              </p>
             </div>
           ) : (
             <>
@@ -212,6 +221,15 @@ export function HomePage({
                     : STRINGS.home.reviewPendingConsent}
                 </button>
               )}
+              {requests.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/track')}
+                  className="min-h-[44px] rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-medium text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
+                >
+                  {STRINGS.home.trackApplicationCta}
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -224,10 +242,10 @@ export function HomePage({
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('/availability')}
+                onClick={() => onNavigate('/track')}
                 className="min-h-[44px] rounded-lg border border-[#e1e6e3] bg-white px-4 py-2 text-sm font-medium text-[#132620] transition-colors duration-150 hover:bg-[#f3f5f4] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a6354]"
               >
-                {STRINGS.nav.availability}
+                {STRINGS.nav.applicationTracker}
               </button>
               {bookedSlot && (
                 <button

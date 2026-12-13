@@ -8,6 +8,7 @@ export type AppRoute =
   | '/adviser'
   | '/intake'
   | '/consent'
+  | '/track'
   | '/availability'
   | '/checkin'
   | '/support'
@@ -42,7 +43,7 @@ export function TopBar({
       ? [
           { route: '/', label: STRINGS.nav.home },
           { route: '/intake', label: STRINGS.nav.intake },
-          { route: '/availability', label: STRINGS.nav.availability },
+          { route: '/track', label: STRINGS.nav.applicationTracker },
           { route: '/checkin', label: STRINGS.nav.checkin },
           { route: '/support', label: STRINGS.nav.support },
         ]

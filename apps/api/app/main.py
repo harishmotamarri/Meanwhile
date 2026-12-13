@@ -381,6 +381,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def waitlist_me(claims: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         uid = claims["sub"]
         wl = store.waitlist.get(uid)
+        waiting_entries = sorted(
+            (entry for entry in store.waitlist.values() if entry.status == "waiting"),
+            key=lambda entry: (entry.tier, entry.joined_at),
+        )
+        queue_position = next(
+            (index + 1 for index, entry in enumerate(waiting_entries) if entry.user_id == uid),
+            None,
+        )
         reqs = [
             {
                 "id": r.id,
@@ -432,6 +440,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if booked_slot
                 else None
             ),
+            "queue": {
+                "position": queue_position,
+                "waiting_count": len(waiting_entries),
+                "open_slots_count": sum(slot.status == "open" for slot in store.slots.values()),
+                "held_slots_count": sum(slot.status == "held" for slot in store.slots.values()),
+            },
             "requests": reqs,
         }
 

@@ -68,6 +68,34 @@ def test_auth_profiles_and_intelligence() -> None:
     assert chk_res.json()["intelligence"]["supportStatus"]["category"] == "adviser_follow_up"
 
 
+def test_student_queue_summary_uses_current_waitlist_and_slot_state() -> None:
+    client = _make_client()
+    store = client.app.state.store
+    waiting_entries = sorted(
+        (entry for entry in store.waitlist.values() if entry.status == "waiting"),
+        key=lambda entry: (entry.tier, entry.joined_at),
+    )
+    assert waiting_entries
+    student_entry = waiting_entries[-1]
+    headers = _login_headers(client, store.users[student_entry.user_id].student_ref)
+
+    response = client.get("/api/waitlist/me", headers=headers)
+    assert response.status_code == 200
+    queue = response.json()["queue"]
+    assert queue == {
+        "position": len(waiting_entries),
+        "waiting_count": len(waiting_entries),
+        "open_slots_count": sum(slot.status == "open" for slot in store.slots.values()),
+        "held_slots_count": sum(slot.status == "held" for slot in store.slots.values()),
+    }
+
+    open_slot = next(slot for slot in store.slots.values() if slot.status == "open")
+    open_slot.status = "held"
+    updated = client.get("/api/waitlist/me", headers=headers).json()["queue"]
+    assert updated["open_slots_count"] == queue["open_slots_count"] - 1
+    assert updated["held_slots_count"] == queue["held_slots_count"] + 1
+
+
 def test_live_groq_failure_is_reported_instead_of_returning_mock_analysis() -> None:
     client = _make_client(groq_mode="live")
     headers = _login_headers(client, "STU-AISHA")

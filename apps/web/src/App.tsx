@@ -7,6 +7,7 @@ import { WellbeingChatbot } from './components/WellbeingChatbot';
 import { usePolling } from './hooks/usePolling';
 import { ApiError, api, getAuthToken, setAuthToken } from './lib/api';
 import { createEmptyAvailabilityGrid, type AvailabilityCell } from './lib/availability';
+import { ApplicationTrackerPage } from './pages/ApplicationTrackerPage';
 import { AuthPage } from './pages/AuthPage';
 import { AvailabilityPage } from './pages/AvailabilityPage';
 import { CheckinPage } from './pages/CheckinPage';
@@ -36,6 +37,7 @@ const VALID_ROUTES: AppRoute[] = [
   '/adviser',
   '/intake',
   '/consent',
+  '/track',
   '/availability',
   '/checkin',
   '/support',
@@ -57,6 +59,7 @@ export default function App() {
   const [sessionRestoreError, setSessionRestoreError] = useState<string | null>(null);
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [waitlist, setWaitlist] = useState<WaitlistMeResponse | null>(null);
+  const [studentStateError, setStudentStateError] = useState(false);
   const [availability, setAvailability] = useState<AvailabilityCell[]>(() =>
     createEmptyAvailabilityGrid(),
   );
@@ -160,8 +163,9 @@ export default function App() {
       setNotifications(notifs.notifications);
       setActiveOffer(offerRes.offer);
       setBrief(briefRes.brief);
+      setStudentStateError(false);
     } catch {
-      // keep existing UI stable on transient poll errors
+      setStudentStateError(true);
     }
   }, [user]);
 
@@ -191,8 +195,11 @@ export default function App() {
         setNotifications(notifs.notifications);
         setActiveOffer(offerRes.offer);
         setBrief(briefRes.brief);
+        setStudentStateError(false);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setStudentStateError(true);
+      });
     return () => {
       active = false;
     };
@@ -240,6 +247,7 @@ export default function App() {
     setCheckinPromptForUserId(null);
     setIsCheckinPromptOpen(false);
     setWaitlist(null);
+    setStudentStateError(false);
     setAvailability(createEmptyAvailabilityGrid());
     setNotifications([]);
     setActiveOffer(null);
@@ -469,6 +477,23 @@ export default function App() {
             initialBlocks={availability}
             onSave={handleSaveAvailability}
             errorMsg={errorMsg}
+          />
+        ) : route === '/track' ? (
+          <ApplicationTrackerPage
+            waitlist={waitlist}
+            activeOffer={activeOffer}
+            availabilityBlocks={availability}
+            isLoading={waitlist === null && !studentStateError}
+            hasLoadError={studentStateError}
+            onRefresh={() => void refreshStudentState()}
+            onNavigate={navigate}
+            onOpenConsent={(requestId) => {
+              const found = waitlist?.requests.find((request) => request.id === requestId);
+              if (found) {
+                setDraftRequest({ requestId: found.id, shares: found.shares });
+                navigate('/consent');
+              }
+            }}
           />
         ) : route === '/checkin' ? (
           <CheckinPage onSubmitCheckin={handleSubmitCheckin} errorMsg={errorMsg} />
