@@ -1,14 +1,28 @@
 import { Lock, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { AiSupportChat } from '../components/AiSupportChat';
 import { IntelligenceDialog } from '../components/IntelligenceDialog';
+import { api, type ManagedSlot } from '../lib/api';
 import { CHAR_LIMITS } from '../lib/limits';
+import { formatIstDateTime } from '../lib/time';
 import { STRINGS } from '../strings/en';
-import type { IntelligenceResult, RequestShare } from '../types';
+import type {
+  AiSupportConversation,
+  IntelligenceResult,
+  PathwayRecommendation,
+  RequestShare,
+} from '../types';
 
 interface ConsentPageProps {
   requestId: string;
   shares: RequestShare[];
   intelligence?: IntelligenceResult;
+  pathwayRecommendation?: PathwayRecommendation;
+  availableSlots?: ManagedSlot[];
+  selectedPathway?: 'ai_support' | 'human_adviser' | null;
+  onSelectPathway?: (pathway: 'ai_support' | 'human_adviser') => Promise<void>;
+  onSafetyTriggered?: () => void;
+  onRefreshStudentState?: () => Promise<void>;
   showIntelligencePopup: boolean;
   onCloseIntelligencePopup: () => void;
   onOpenIntelligencePopup: () => void;
@@ -25,6 +39,12 @@ export function ConsentPage({
   requestId,
   shares,
   intelligence,
+  pathwayRecommendation,
+  availableSlots = [],
+  selectedPathway,
+  onSelectPathway,
+  onSafetyTriggered,
+  onRefreshStudentState,
   showIntelligencePopup,
   onCloseIntelligencePopup,
   onOpenIntelligencePopup,
@@ -48,6 +68,23 @@ export function ConsentPage({
     return initial;
   });
   const [busy, setBusy] = useState(false);
+  const [aiConversation, setAiConversation] = useState<AiSupportConversation | null>(null);
+  const [escalationNotice, setEscalationNotice] = useState<string | null>(null);
+  const [humanSlots, setHumanSlots] = useState<ManagedSlot[]>(availableSlots);
+
+  const handleChoosePathway = async (pathway: 'ai_support' | 'human_adviser') => {
+    setEscalationNotice(null);
+    if (onSelectPathway) {
+      await onSelectPathway(pathway);
+    }
+    if (pathway === 'ai_support') {
+      const conv = await api.startAiSupportConversation(requestId);
+      setAiConversation(conv);
+      onCloseIntelligencePopup();
+    } else {
+      onCloseIntelligencePopup();
+    }
+  };
 
   const isEditableShare = (s: RequestShare) =>
     s.recipient_code !== 'other' &&
@@ -95,7 +132,52 @@ export function ConsentPage({
       </div>
 
       {intelligence && showIntelligencePopup && (
-        <IntelligenceDialog result={intelligence} onClose={onCloseIntelligencePopup} />
+        <IntelligenceDialog
+          result={intelligence}
+          pathwayRecommendation={pathwayRecommendation}
+          availableSlots={humanSlots}
+          selectedPathway={selectedPathway}
+          onSelectPathway={handleChoosePathway}
+          onClose={onCloseIntelligencePopup}
+        />
+      )}
+
+      {aiConversation && (
+        <AiSupportChat
+          initialConversation={aiConversation}
+          onSafetyTriggered={() => onSafetyTriggered?.()}
+          onEscalatedToHuman={(slots, waitlistStatus) => {
+            setHumanSlots(slots);
+            setEscalationNotice(
+              `Switched to Human Adviser support (waitlist: ${waitlistStatus}). ${
+                slots.length > 0
+                  ? `${slots.length} open slot(s) are available.`
+                  : 'You are connected to the waiting list.'
+              } Review and approve your consent shares below.`,
+            );
+            void onRefreshStudentState?.();
+          }}
+          onEnded={() => {
+            setEscalationNotice(
+              'AI conversation ended. You can approve your consent shares below to connect with a human adviser.',
+            );
+          }}
+        />
+      )}
+
+      {escalationNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-[#d8e5e0] bg-[#f3f8f6] p-4 text-xs text-[#132620] space-y-2"
+        >
+          <p className="font-semibold">{escalationNotice}</p>
+          {humanSlots.length > 0 && (
+            <p className="font-mono-num text-[#52655e]">
+              Next open slot: {humanSlots[0].counsellor_label} ·{' '}
+              {formatIstDateTime(humanSlots[0].starts_at)}
+            </p>
+          )}
+        </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">

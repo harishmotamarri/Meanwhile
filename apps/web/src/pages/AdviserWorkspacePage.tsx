@@ -12,6 +12,7 @@ import { usePolling } from '../hooks/usePolling';
 import { api } from '../lib/api';
 import { STRINGS } from '../strings/en';
 import type {
+  AdviserAiSupportConfigResponse,
   AdviserAvailabilityOverview,
   AdviserQueueResponse,
   AdviserRequestDetail,
@@ -32,6 +33,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
   const [workloads, setWorkloads] = useState<AdviserWorkloadsResponse | null>(null);
   const [availabilityOverview, setAvailabilityOverview] =
     useState<AdviserAvailabilityOverview | null>(null);
+  const [aiConfig, setAiConfig] = useState<AdviserAiSupportConfigResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [activeFilter, setActiveFilter] = useState<QueueTab>('all_open');
@@ -80,12 +82,14 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
 
   const loadWorkloadsAndOverview = useCallback(async () => {
     try {
-      const [w, ov] = await Promise.all([
+      const [w, ov, ai] = await Promise.all([
         api.adviserWorkloads(),
         api.adviserAvailabilityOverview(),
+        api.adviserAiSupportConfig(),
       ]);
       setWorkloads(w);
       setAvailabilityOverview(ov);
+      setAiConfig(ai);
       setReassignTarget((curr) =>
         curr && w.advisers.some((a) => a.adviser_ref === curr)
           ? curr
@@ -429,6 +433,7 @@ export default function AdviserWorkspacePage({ user }: AdviserWorkspacePageProps
         <AdviserResourcesTab
           user={user}
           workloads={workloads}
+          aiConfig={aiConfig}
           busy={busy}
           onSlotChanged={() => void Promise.all([loadQueue(), loadWorkloadsAndOverview()])}
           runAdviserAction={runAdviserAction}

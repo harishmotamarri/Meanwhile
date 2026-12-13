@@ -1,11 +1,17 @@
 import { useState } from 'react';
 import { api } from '../../lib/api';
-import type { AdviserWorkloadsResponse, StudentUser } from '../../types';
+import { formatIstDateTime } from '../../lib/time';
+import type {
+  AdviserAiSupportConfigResponse,
+  AdviserWorkloadsResponse,
+  StudentUser,
+} from '../../types';
 import { AdviserResourceAdmin } from '../AdviserResourceAdmin';
 
 interface AdviserResourcesTabProps {
   user: StudentUser;
   workloads: AdviserWorkloadsResponse | null;
+  aiConfig: AdviserAiSupportConfigResponse | null;
   busy: boolean;
   onSlotChanged: () => void;
   runAdviserAction: (fn: () => Promise<unknown>, successMessage: string) => Promise<void>;
@@ -14,6 +20,7 @@ interface AdviserResourcesTabProps {
 export function AdviserResourcesTab({
   user,
   workloads,
+  aiConfig,
   busy,
   onSlotChanged,
   runAdviserAction,
@@ -22,6 +29,7 @@ export function AdviserResourcesTab({
   const [capacityInput, setCapacityInput] = useState<number>(
     myWorkload?.max_concurrent_tasks ?? 12,
   );
+  const [thresholdInput, setThresholdInput] = useState<number>(aiConfig?.threshold ?? 50);
 
   return (
     <div
@@ -30,6 +38,114 @@ export function AdviserResourcesTab({
       aria-labelledby="adviser-tab-resources"
       className="space-y-6"
     >
+      {/* AI Support Threshold Configuration & Overview */}
+      {aiConfig && (
+        <section
+          aria-labelledby="ai-support-config-heading"
+          className="space-y-4 rounded-xl border border-[#e1e6e3] bg-white p-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e1e6e3] pb-4">
+            <div>
+              <h2 id="ai-support-config-heading" className="text-sm font-bold text-[#132620]">
+                AI Support Assistant threshold &amp; overview
+              </h2>
+              <p className="mt-1 text-xs text-[#52655e]">
+                Students with priority score below threshold X are eligible for recommended AI
+                guidance; scores at or above X recommend Human Adviser support. This never alters
+                task priority or global queue order.
+              </p>
+            </div>
+            <span className="font-mono-num rounded-md border border-[#cfe4dc] bg-[#f0f8f5] px-2.5 py-1 text-xs font-bold text-[#164b3e]">
+              Current threshold: {aiConfig.threshold} / 100
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-4">
+            <label className="text-xs font-medium text-[#132620]">
+              AI eligibility threshold ({aiConfig.min_threshold}–{aiConfig.max_threshold})
+              <input
+                type="number"
+                min={aiConfig.min_threshold}
+                max={aiConfig.max_threshold}
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(Number(e.target.value))}
+                className="mt-1 block min-h-[38px] w-32 rounded-md border border-[#d7dfdb] px-3 text-sm"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={
+                busy ||
+                thresholdInput < aiConfig.min_threshold ||
+                thresholdInput > aiConfig.max_threshold
+              }
+              onClick={() =>
+                void runAdviserAction(
+                  () => api.adviserUpdateAiThreshold(thresholdInput),
+                  `AI support threshold updated to ${thresholdInput}.`,
+                )
+              }
+              className="min-h-[38px] rounded-lg bg-[#1a6354] px-4 text-xs font-semibold text-white hover:bg-[#144f43] disabled:opacity-50"
+            >
+              Save threshold
+            </button>
+            {aiConfig.updated_at && (
+              <p className="text-[11px] text-[#52655e]">
+                Last updated {formatIstDateTime(aiConfig.updated_at)}
+                {aiConfig.updated_by ? ` by ${aiConfig.updated_by}` : ''}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3">
+              <span className="block text-[11px] text-[#52655e]">Using AI support</span>
+              <span className="font-mono-num mt-1 block text-lg font-bold text-[#132620]">
+                {aiConfig.overview.students_using_ai}
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3">
+              <span className="block text-[11px] text-[#52655e]">Active chats</span>
+              <span className="font-mono-num mt-1 block text-lg font-bold text-[#1a6354]">
+                {aiConfig.overview.active_conversations}
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3">
+              <span className="block text-[11px] text-[#52655e]">Completed chats</span>
+              <span className="font-mono-num mt-1 block text-lg font-bold text-[#132620]">
+                {aiConfig.overview.completed_conversations}
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3">
+              <span className="block text-[11px] text-[#52655e]">Human escalations</span>
+              <span className="font-mono-num mt-1 block text-lg font-bold text-[#92400e]">
+                {aiConfig.overview.human_escalations}
+              </span>
+            </div>
+            <div className="rounded-lg border border-[#e1e6e3] bg-[#fafbfa] p-3">
+              <span className="block text-[11px] text-[#52655e]">Needs follow-up</span>
+              <span className="font-mono-num mt-1 block text-lg font-bold text-[#991b1b]">
+                {aiConfig.overview.sessions_requiring_followup}
+              </span>
+            </div>
+          </div>
+
+          {aiConfig.history.length > 0 && (
+            <div className="border-t border-[#e1e6e3] pt-3">
+              <p className="text-xs font-semibold text-[#52655e]">Threshold update history</p>
+              <ul className="mt-1.5 space-y-1 text-[11px] text-[#52655e]">
+                {aiConfig.history.slice(0, 5).map((h, i) => (
+                  <li key={`${h.updated_at}-${i}`} className="font-mono-num">
+                    {formatIstDateTime(h.updated_at)} · {h.updated_by}: {h.previous_threshold} →{' '}
+                    {h.new_threshold}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Adviser Workspace Capacity & Availability Settings */}
       {myWorkload && (
         <section

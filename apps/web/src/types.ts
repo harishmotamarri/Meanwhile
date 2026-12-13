@@ -53,6 +53,66 @@ export interface ClarificationAnswer {
   skipped: boolean;
 }
 
+export interface PathwayRecommendation {
+  recommended_pathway: 'ai_support' | 'human_adviser';
+  ai_eligible: boolean;
+  threshold_used: number;
+  basis: string;
+}
+
+export interface AiSupportMessage {
+  id: string;
+  role: 'student' | 'assistant';
+  content: string;
+  created_at: string;
+  used_fallback?: boolean;
+}
+
+export interface AiSupportConversation {
+  conversation_id: string;
+  request_id: string;
+  selected_pathway: string;
+  threshold_used: number;
+  status: 'active' | 'completed' | 'escalated_human' | 'escalated_safety';
+  human_escalated: boolean;
+  messages: AiSupportMessage[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdviserAiSupportConfigResponse {
+  threshold: number;
+  min_threshold: number;
+  max_threshold: number;
+  updated_at: string | null;
+  updated_by: string | null;
+  history: Array<{
+    previous_threshold: number;
+    new_threshold: number;
+    updated_by: string;
+    updated_at: string;
+  }>;
+  overview: {
+    students_using_ai: number;
+    active_conversations: number;
+    completed_conversations: number;
+    human_escalations: number;
+    sessions_requiring_followup: number;
+  };
+  sessions: Array<{
+    conversation_id: string;
+    request_id: string;
+    student_ref: string;
+    display_name: string;
+    status: string;
+    human_escalated: boolean;
+    message_count: number;
+    threshold_used: number;
+    wellbeing_consented: boolean;
+    updated_at: string;
+  }>;
+}
+
 export interface ClarificationSessionResponse {
   safety_triggered: boolean;
   session_id?: string;

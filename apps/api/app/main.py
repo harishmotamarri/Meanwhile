@@ -20,6 +20,7 @@ from app.intelligence import GroqUnavailableError
 from app.safety import URGENT_HELPLINES, evaluate_safety
 from app.scheduler import run_scheduler_tick
 from app.schemas import (
+    AdviserAiThresholdInput,
     AdviserApproveWaitlistInput,
     AdviserAutoAssignInput,
     AdviserCalendarUpdateInput,
@@ -32,6 +33,8 @@ from app.schemas import (
     AdviserSupportItemInput,
     AdviserTaskReassignInput,
     AdviserTaskUpdateInput,
+    AiSupportMessageInput,
+    AiSupportStartInput,
     ApprovalRequestInput,
     AvailabilityUpdateInput,
     BriefUpdateInput,
@@ -44,6 +47,7 @@ from app.schemas import (
     DemoConfigInput,
     DemoSetPriorityInput,
     MockLoginRequest,
+    StudentPathwayInput,
     WithdrawInput,
 )
 from app.sn_adapter import SnAdapter
@@ -416,6 +420,103 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @app.post("/api/requests/{request_id}/pathway")
+    async def select_request_pathway(
+        request_id: str,
+        body: StudentPathwayInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return store.select_request_pathway(claims["sub"], request_id, body.pathway)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/requests/{request_id}/available-slots")
+    async def request_available_slots(
+        request_id: str,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        req = store.requests.get(request_id)
+        if not req:
+            raise HTTPException(status_code=404, detail="request_not_found")
+        if req.user_id != claims["sub"]:
+            raise HTTPException(status_code=403, detail="request_forbidden")
+        return {"slots": store.get_available_slots_for_student(claims["sub"])}
+
+    @app.post("/api/ai-support/conversations")
+    async def start_ai_support_conversation(
+        body: AiSupportStartInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return await store.start_ai_support_conversation(claims["sub"], body.request_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/ai-support/conversations/{conversation_id}")
+    async def get_ai_support_conversation(
+        conversation_id: str,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return store.get_ai_support_conversation(claims["sub"], conversation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @app.post("/api/ai-support/conversations/{conversation_id}/messages")
+    async def send_ai_support_message(
+        conversation_id: str,
+        body: AiSupportMessageInput,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return await store.send_ai_support_message(
+                claims["sub"],
+                conversation_id,
+                body.content,
+                client_message_id=body.client_message_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/ai-support/conversations/{conversation_id}/end")
+    async def end_ai_support_conversation(
+        conversation_id: str,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return store.end_ai_support_conversation(claims["sub"], conversation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @app.post("/api/ai-support/conversations/{conversation_id}/escalate")
+    async def escalate_ai_support_conversation(
+        conversation_id: str,
+        claims: dict[str, Any] = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        try:
+            return store.escalate_ai_support_to_human(claims["sub"], conversation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     @app.delete("/api/requests/{request_id}")
     async def delete_request(
         request_id: str, claims: dict[str, Any] = Depends(get_current_user)
@@ -783,6 +884,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             adviser_ref=claims["student_ref"],
             scope="mine" if scope == "mine" else "all",
         )
+
+    @app.get("/api/adviser/ai-support/config")
+    async def adviser_ai_support_config(
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        return store.get_ai_support_config_and_overview()
+
+    @app.put("/api/adviser/ai-support/threshold")
+    async def adviser_update_ai_threshold(
+        body: AdviserAiThresholdInput,
+        claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.update_ai_support_threshold(
+                body.threshold, actor_ref=claims["student_ref"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/adviser/ai-support/conversations/{conversation_id}")
+    async def adviser_get_ai_conversation(
+        conversation_id: str,
+        _claims: dict[str, Any] = Depends(require_adviser_role),
+    ) -> dict[str, Any]:
+        try:
+            return store.get_ai_support_conversation_for_adviser(conversation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @app.get("/api/adviser/workloads")
     async def adviser_workloads(
